@@ -218,16 +218,16 @@
 // One GPU particle body, shared by the visible and directional shadow passes.
 // The path is time-parameterized by the showroom sequence, not by curve length.
 const EFFECT = {
-  count:252000, radius:.67, turbulence:0.00,
-  curlScale:.20, tail:.04, speed:1.14, size:.40, attraction:1.00,
-  circulation:.72, filaments:0.00, twist:2.50, referenceFlow:true,
-  carCollision:true, collisionPadding:.04, liquidSurface:true, liquidGloss:0.00, liquidSplat:3.50,
+  count:252000, radius:1.16, turbulence:0.00,
+  curlScale:.20, tail:.04, speed:.39, size:.40, attraction:1.00,
+  circulation:1.00, filaments:0.00, twist:.30, referenceFlow:true,
+  carCollision:true, collisionPadding:.04, liquidSurface:true, liquidGloss:2.00, liquidSplat:3.50,
   studioKey:4.00, studioFill:.35, studioRim:.35, studioTop:.25,
-  studioExposure:.45, studioReflections:.45, studioVignette:.17,
+  studioExposure:.45, studioReflections:.35, studioVignette:.40,
   shadowStrength:1.00, exposure:1.48, color:'#ffffff', idle:true,
-  autoColor:true, cursorField:true, cursorRadius:260, cursorPull:1.10,
-  cursorDetract:0.00, cursorDrift:.25, cursorRecovery:.30,
-  scrollElasticity:1.00
+  autoColor:true, cursorField:true, cursorRadius:24, cursorPull:0.00,
+  cursorDetract:0.00, cursorDrift:0.00, cursorRecovery:.30,
+  scrollElasticity:2.00
 };
 let effect, keyLight, fillLight, rimLight, topLight, ambientLight, poseAt, particleSpline, displayedProgress = 0;
 const sat = x => Math.max(0, Math.min(1,x));
@@ -714,10 +714,11 @@ function queueCollisionCapture(colliders){
   let index=0;
   const job=()=>{
     if(index>=loadedCars.length)return;
+    if(Math.abs(travel.velocity)>.8){setTimeout(job,350);return;}
     try{buildCarCollisionAtlas(index++,colliders);}
     catch(e){console.warn('Deferred car collision capture failed',e);}
     const checkbox=document.getElementById('p-car-collision');if(checkbox)checkbox.disabled=false;
-    if(index<loadedCars.length)setTimeout(job,180);
+    if(index<loadedCars.length)setTimeout(job,250);
   };
   setTimeout(job,1000);
 }
@@ -754,7 +755,8 @@ const PARTICLE_VERTEX = `
 attribute vec4 aSeed;
 attribute vec3 aSphere;
 attribute float aIndex;
-uniform sampler2D uHandTexture;
+uniform sampler2D uHandTexture,uHandTexturePrev;
+uniform float uHandFrameMix;
 uniform vec3 uFaceForward,uFaceRight,uFaceUp;
 uniform float uHandReady,uHandSpeed,uHandSize;
 uniform float uTravelDirection;
@@ -764,7 +766,8 @@ uniform vec3 uTitleCenter,uTitleRight,uTitleUp;
 uniform vec3 uElasticOffset,uIdleOffset;
 uniform float uFlowClock,uFilaments,uTwist,uUseSimulation,uPointLimit,uLiquidRadiusScale;
 varying float vViewDepth,vLiquidRadius;
-uniform sampler2D uSimState;
+uniform sampler2D uSimState,uSimStatePrev;
+uniform float uSimBlend;
 uniform vec3 uPointerOrigin,uPointerDir;
 uniform float uPointerAmount,uPointerRadius,uPointerStrength;
 ${COLLISION_GLSL}
@@ -863,7 +866,13 @@ void main(){
   // New parcels enter at the head, travel along the spline's trailing branch,
   // and retire gradually. The life fade hides recycling rather than teleporting
   // visible particles back to the head.
-  vec4 sim=texture2D(uSimState,vec2((mod(aIndex,512.)+.5)/512.,(floor(aIndex/512.)+.5)/512.));
+  vec2 simUV=vec2((mod(aIndex,512.)+.5)/512.,(floor(aIndex/512.)+.5)/512.);
+  vec4 sim=texture2D(uSimState,simUV);
+  if(uUseSimulation>.5&&uSimBlend<.999){
+    vec4 prior=texture2D(uSimStatePrev,simUV);
+    // A reborn parcel changes lifetime discontinuously; do not drag it across space.
+    if(sim.w-prior.w<.18)sim=mix(prior,sim,uSimBlend);
+  }
   float age=uUseSimulation>.5?1.-clamp(sim.w,0.,1.):fract(aSeed.x+uFlowClock);
   float birth=uFlowClock-age;
   float lag=pow(age,2.45), t=uProgress-lag*uTail*uTravelDirection;
@@ -905,7 +914,9 @@ void main(){
   vec3 handNormal=uFaceForward;
   if(uHandReady>.001 && laneId<2.){
     float slot=mod(floor(aIndex/11.)*67.,8192.);
-    vec4 handSample=texture2D(uHandTexture,vec2((mod(slot,128.)+.5)/128.,(floor(slot/128.)+.5)/64.));
+    vec2 handUV=vec2((mod(slot,128.)+.5)/128.,(floor(slot/128.)+.5)/64.);
+    vec4 handSample=texture2D(uHandTexture,handUV);
+    if(uHandFrameMix<.999)handSample=mix(texture2D(uHandTexturePrev,handUV),handSample,uHandFrameMix);
     vec3 wrist=pathAt(uProgress)+uIdleOffset+uElasticOffset*.56-uFaceForward*uRadius*(.83+.25*uHandSpeed);
     float scale=uRadius*uHandSize;
     if(laneId<.5){
@@ -945,7 +956,8 @@ void main(){
   goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
   p=mix(p,goal,form);
   p=mix(p,distortCursor(p,aSeed.y,form),mix(uUseSimulation>.5?.42:1.,1.,isHand));
-  p=projectCarCollision(p);
+  // The persistent simulation already projects every ordinary parcel.
+  if(uUseSimulation<.5||uHandSpeed>.18||max(isHand,isWrist)>.001||form>.001||(uPointerAmount>.001&&max(uPointerStrength,uCursorDetract)>.001))p=projectCarCollision(p);
   p.y=max(.045,p.y);
   vec3 pigment=paintAt(-p.z/uCarSpacing);
   pigment=mix(pigment*.72,min(vec3(1.),pigment*1.18+vec3(.025)),smoothstep(.15,.85,aSeed.w));
@@ -1178,7 +1190,7 @@ function createReferenceSimulation(sphere,seeds,shared){
   const init=particleDataTexture(initial,SIM_SIZE,SIM_SIZE);
   const seed=particleDataTexture(staticSeed,SIM_SIZE,SIM_SIZE);
   // A valid initial texture also serves as the unused sampler in fallback mode.
-  shared.uSimState.value=init;
+  shared.uSimState.value=init;shared.uSimStatePrev.value=init;
   let a=null,b=null;
   const previous=renderer.getRenderTarget();
   try{
@@ -1220,12 +1232,15 @@ function stepReferenceSimulation(dt){
   if(!sim||!EFFECT.referenceFlow){u.uUseSimulation.value=0;return;}
   u.uUseSimulation.value=1;
   if(!EFFECT.idle||EFFECT.speed<=0){
-    u.uSimState.value=sim.hasFrame?sim.a.texture:sim.init;sim.previousProgress=u.uProgress.value;return;
+    u.uSimState.value=sim.hasFrame?sim.a.texture:sim.init;u.uSimStatePrev.value=u.uSimState.value;u.uSimBlend.value=1;sim.previousProgress=u.uProgress.value;return;
   }
   // Expensive 262k-texel advection is capped independently of rendering.
-  sim.accumulator=Math.min(.085,sim.accumulator+dt);
-  if(sim.accumulator<1/(performanceTier>=2?22:coarseInput?28:36))return;
+  const interval=1/(performanceTier>=2?24:coarseInput?30:40);
+  sim.accumulator=Math.min(.12,sim.accumulator+dt);
+  u.uSimBlend.value=sim.hasFrame?sat(sim.accumulator/interval):1;
+  if(sim.accumulator<interval)return;
   const step=Math.min(.085,sim.accumulator*EFFECT.speed);sim.accumulator=0;
+  const oldState=sim.hasFrame?sim.a.texture:sim.init;
   sim.clock+=step;
   sim.uniforms.uDelta.value=step;
   sim.uniforms.uClock.value=sim.clock;
@@ -1243,7 +1258,7 @@ function stepReferenceSimulation(dt){
   }finally{renderer.setRenderTarget(previous);}
   [sim.a,sim.b]=[sim.b,sim.a];
   sim.hasFrame=true;
-  u.uSimState.value=sim.a.texture;
+  u.uSimStatePrev.value=oldState;u.uSimState.value=sim.a.texture;u.uSimBlend.value=0;
 }
 const PARTICLE_FRAGMENT = `
 #include <common>
@@ -1436,16 +1451,19 @@ function activeParticleCount(){return Math.min(EFFECT.count,performanceCaps[perf
 function updatePerformance(rawDt){
   if(document.hidden)return;
   if(rawDt>0&&rawDt<2)frameAverage+=(Math.min(250,rawDt*1000)-frameAverage)*.065;
-  if(rawDt>.18&&rawDt<2&&performanceTier<3){performanceTier++;fastSeconds=0;performanceCheck=0;}
+  if(rawDt>.12&&rawDt<2&&performanceTier<3){performanceTier++;fastSeconds=0;performanceCheck=0;}
   performanceCheck+=rawDt;
   if(performanceCheck>=1.3){
-    if(frameAverage>38&&performanceTier<3){performanceTier++;fastSeconds=0;}
-    else if(frameAverage<19){fastSeconds+=performanceCheck;if(fastSeconds>9&&performanceTier>0){performanceTier--;fastSeconds=0;}}
+    if(frameAverage>25&&performanceTier<3){performanceTier++;fastSeconds=0;}
+    else if(frameAverage<17){fastSeconds+=performanceCheck;if(fastSeconds>9&&performanceTier>0){performanceTier--;fastSeconds=0;}}
     else fastSeconds=0;
     performanceCheck=0;
   }
-  effect.g.setDrawRange(0,activeParticleCount());
-  const label=document.getElementById('p-count');if(label)label.title='Active particles: '+activeParticleCount().toLocaleString();
+  const active=activeParticleCount();
+  if(effect.g.drawRange.count!==active){
+    effect.g.setDrawRange(0,active);
+    const label=document.getElementById('p-count');if(label)label.title='Active particles: '+active.toLocaleString();
+  }
 }
 function renderShowroom(){
   renderFrame++;
@@ -1466,8 +1484,10 @@ function renderShowroom(){
   const mainMat=effect.points.material,write=mainMat.colorWrite;
   try{
     // Leave points in the scene for their real shadow pass, but not their normal color pass.
-    mainMat.colorWrite=false;renderer.autoClear=true;
-    renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);mainMat.colorWrite=write;
+    // Render visible car materials once. The cheap offscreen particle material
+    // still participates in customDepthMaterial shadows, but skips all color work.
+    effect.points.material=effect.opaqueSkip;renderer.autoClear=true;
+    renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);effect.points.material=mainMat;
     renderer.shadowMap.enabled=false;renderer.setClearColor(0x000000,0);
     l.common.uPxScale.value=effect.shared.uPxScale.value*(l.h/l.H)*EFFECT.liquidSplat;
     l.common.uLiquidRadiusScale.value=EFFECT.liquidSplat;
@@ -1483,9 +1503,9 @@ function renderShowroom(){
     renderer.setRenderTarget(prev);renderer.render(l.screen,l.screenCam);
   }catch(error){
     console.warn("Liquid rendering failed; restoring particle rendering",error);EFFECT.liquidSurface=false;
-    mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.shadowMap.enabled=shadows;renderer.render(scene,camera);
+    effect.points.material=mainMat;mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.shadowMap.enabled=shadows;renderer.render(scene,camera);
   }finally{
-    mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;renderer.shadowMap.enabled=shadows;
+    effect.points.material=mainMat;mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;renderer.shadowMap.enabled=shadows;
   }
 }
 // ------------------------------------------------------------
@@ -1533,7 +1553,7 @@ function updateStudioLighting(x,z){
 // The supplied animated GLB is only a deformation source. It is never rendered
 // as a solid mesh: its area-weighted surface is sampled into the original fluid.
 const HAND_SAMPLE_COUNT=8192;
-const handData=new Float32Array(HAND_SAMPLE_COUNT*4);
+const handData=new Float32Array(HAND_SAMPLE_COUNT*4),handPreviousData=new Float32Array(HAND_SAMPLE_COUNT*4);
 let handRig=null, handRequest=0, handSpeed=0, handBlend=0;
 let handAxis='auto',handFlip=false,handSize=2.35;
 const handRandom=(()=>{let n=0x917abc;return()=>{n=(Math.imul(n,1664525)+1013904223)>>>0;return n/4294967296;};})();
@@ -1663,6 +1683,7 @@ function orientHand(rig){
   rig.scale=1/Math.max(1e-7,size[axis]);rig.dirty=true;
 }
 function sampleAnimatedHand(rig,u){
+  if(rig.sampled)handPreviousData.set(handData);
   rig.root.updateMatrixWorld(true);
   const p=v3();
   for(const r of rig.records){
@@ -1680,8 +1701,9 @@ function sampleAnimatedHand(rig,u){
     for(let k=0;k<3;k++)handData[j+k]=a[s.a*3+k]*s.wa+a[s.b*3+k]*s.wb+a[s.c*3+k]*s.wc;
     handData[j+3]=1;
   }
-  u.uHandTexture.value.needsUpdate=true;
-  rig.dirty=false;rig.lastPhase=rig.phase;
+  if(!rig.sampled)handPreviousData.set(handData);
+  rig.sampled=true;u.uHandTexture.value.needsUpdate=true;u.uHandTexturePrev.value.needsUpdate=true;u.uHandFrameMix.value=0;
+  rig.dirty=false;
 }
 // Sample three actual authored poses from Anim01 once, then continuously blend
 // the rig in pose space. No timeline loop, no scrubbing through unwanted fists.
@@ -1736,6 +1758,7 @@ function updateHand(dt,u){
   r.grip+=(gripTarget-r.grip)*(1-Math.exp(-dt/.075));
   r.clock+=dt;
   const interval=1/(performanceTier>=2?18:coarseInput?24:30);
+  u.uHandFrameMix.value=sat(r.clock/interval);
   if(r.dirty||r.clock>=interval){
     applyHandPose(r,dt);sampleAnimatedHand(r,u);r.clock=0;
   }
@@ -1812,9 +1835,9 @@ function createEffect(){
   const U=x=>({value:x});
   const shared={
     uFaceForward:U(v3(0,0,1)),uFaceRight:U(v3(1,0,0)),uFaceUp:U(v3(0,1,0)),uTravelDirection:U(1),
-    uHandTexture:U(particleDataTexture(handData,128,64)),uHandReady:U(0),uHandSpeed:U(0),uHandSize:U(2.35),
+    uHandTexture:U(particleDataTexture(handData,128,64)),uHandTexturePrev:U(particleDataTexture(handPreviousData,128,64)),uHandFrameMix:U(1),uHandReady:U(0),uHandSpeed:U(0),uHandSize:U(2.35),
     uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uElasticOffset:U(v3()),uIdleOffset:U(v3()),uTime:U(0),uFlowClock:U(0),
-    uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
+    uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uSimStatePrev:U(null),uSimBlend:U(1),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
     uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
     uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),uPointLimit:U(9),uLiquidRadiusScale:U(1),
     uPointerOrigin:U(v3()),uPointerDir:U(v3(0,0,-1)),uPointerAmount:U(0),uPointerRadius:U(0),uPointerStrength:U(EFFECT.cursorPull),
@@ -1846,7 +1869,8 @@ function createEffect(){
       gl_FragColor=vec4(.035,.04,.045,a*.95);
     }`}));
   title.renderOrder=4;title.frustumCulled=false;scene.add(title);
-  effect={pathData,pathTex,glyphs,points,g,shared,lit,depth,title,titleUniforms,paletteTex,sim:null,colliders};
+  const opaqueSkip=new THREE.ShaderMaterial({vertexShader:'void main(){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;}',fragmentShader:'void main(){discard;}',colorWrite:false,depthWrite:false,depthTest:false});
+  effect={pathData,pathTex,glyphs,points,g,shared,lit,depth,opaqueSkip,title,titleUniforms,paletteTex,sim:null,colliders};
   effect.sim=createReferenceSimulation(sphere,seeds,shared);
   effect.liquid=makeLiquidPipeline(g,shared);
   rebuildParticleSpline();
@@ -2020,7 +2044,7 @@ function installParticleControls(){
       camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1000);
       camera.position.set(12 * 0.7, 2.5, 12 * 0.7);
       renderer = new THREE.WebGLRenderer({
-        antialias: true
+        antialias:false,powerPreference:'high-performance',alpha:false
       });
       renderer.setSize(innerWidth, innerHeight);
       renderer.setPixelRatio(Math.min(devicePixelRatio, coarseInput?1:1.35));
@@ -2030,6 +2054,17 @@ function installParticleControls(){
       renderer.shadowMap.enabled = true;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       document.getElementById('webgl-container').appendChild(renderer.domElement);
+      renderer.domElement.addEventListener('webglcontextlost',e=>{
+        e.preventDefault();console.warn('Showroom GPU context lost; waiting for recovery.');
+        let notice=document.getElementById('gpu-recovery');
+        if(!notice){notice=document.createElement('div');notice.id='gpu-recovery';notice.style.cssText='position:fixed;left:15px;top:15px;z-index:45;background:#222;color:#fff;padding:8px;font:11px monospace';document.body.append(notice);}
+        notice.textContent='Recovering graphics context…';
+      });
+      renderer.domElement.addEventListener('webglcontextrestored',()=>{
+        performanceTier=3;frameAverage=25;fastSeconds=0;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
+        if(effect?.sim){const sim=effect.sim;sim.hasFrame=false;sim.accumulator=0;sim.previousProgress=displayedProgress;sim.previousIdle.copy(effect.shared.uIdleOffset.value);effect.shared.uSimState.value=sim.init;effect.shared.uSimStatePrev.value=sim.init;effect.shared.uSimBlend.value=1;}
+        document.getElementById('gpu-recovery')?.remove();
+      });
       // Dynamic-range studio environment is local; no remote HDR is required.
       try{scene.environment=buildStudioEnvironment().texture;}
       catch(error){console.warn('Studio HDR generation failed',error);}
@@ -2078,6 +2113,91 @@ function installParticleControls(){
       });
     }
 
+    // Preserve the actual optimized GLBs. Batch compatible static opaque
+    // primitives by material to avoid hundreds of separate draw submissions.
+    const modelDiagnostics=[];
+    function batchStaticCar(model,carIndex){
+      model.updateMatrixWorld(true);
+      const wrapper=new THREE.Group();
+      wrapper.add(model);
+      const materialSet=new Set(),batches=new Map();
+      let before=0,triangles=0,transmissionCount=0;
+      model.traverse(mesh=>{
+        if(!mesh.isMesh||!mesh.geometry||!mesh.visible)return;
+        before++;
+        const g=mesh.geometry,count=g.index?g.index.count:g.attributes.position?.count||0;
+        triangles+=Math.floor(count/3);
+        for(const m of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
+          if(!m||materialSet.has(m))continue;
+          materialSet.add(m);
+          // KHR_materials_transmission makes WebGLRenderer render another
+          // scene pass. Car glazing uses a cheap tinted alpha approximation.
+          if(m.transmission>0){
+            const t=m.transmission;m.transmission=0;
+            m.transparent=true;m.opacity=Math.max(.19,Math.min(.82,m.opacity*(1-.70*t)));
+            m.depthWrite=false;m.needsUpdate=true;transmissionCount++;
+          }
+        }
+      });
+      model.traverse(mesh=>{
+        const g=mesh.geometry,m=mesh.material;
+        if(!mesh.isMesh||!g||!mesh.visible||!m||Array.isArray(m)||m.transparent||mesh.isSkinnedMesh||
+          mesh.children.length||g.morphAttributes.position?.length||mesh.matrixWorld.determinant()<0)return;
+        const attrs=Object.keys(g.attributes).sort();
+        if(!attrs.includes('position')||attrs.some(k=>g.attributes[k].itemSize>4))return;
+        const n=g.index?g.index.count:g.attributes.position.count;
+        if(g.drawRange.start!==0||g.drawRange.count<n||g.groups.length>1)return;
+        // Keep visible body detail, normals, tangents, colors, and UV sets intact.
+        const signature=attrs.map(k=>{
+          const a=g.attributes[k],arr=a.isInterleavedBufferAttribute?a.data.array:a.array;
+          return k+':'+a.itemSize+':'+a.normalized+':'+arr.constructor.name;
+        }).join('|');
+        const key=m.uuid+'|'+signature+'|'+mesh.castShadow+'|'+mesh.receiveShadow;
+        let list=batches.get(key);if(!list)batches.set(key,list=[]);list.push(mesh);
+      });
+      for(const list of batches.values()){
+        if(list.length<2)continue;
+        const first=list[0],keys=Object.keys(first.geometry.attributes),totalV=list.reduce((n,m)=>n+m.geometry.attributes.position.count,0);
+        const totalI=list.reduce((n,m)=>n+(m.geometry.index?m.geometry.index.count:m.geometry.attributes.position.count),0);
+        try{
+          const merged=new THREE.BufferGeometry(),out={},index=totalV>65535?new Uint32Array(totalI):new Uint16Array(totalI);
+          for(const k of keys){
+            const a=first.geometry.attributes[k],arr=a.isInterleavedBufferAttribute?a.data.array:a.array;
+            out[k]=new arr.constructor(totalV*a.itemSize);
+            merged.setAttribute(k,new THREE.BufferAttribute(out[k],a.itemSize,a.normalized));
+          }
+          let vo=0,io=0;
+          for(const mesh of list){
+            const g=mesh.geometry.clone();g.applyMatrix4(mesh.matrixWorld);
+            const vcount=g.attributes.position.count,icount=g.index?g.index.count:vcount;
+            for(const k of keys){
+              const a=g.attributes[k],dst=out[k],offset=vo*a.itemSize;
+              if(!a.isInterleavedBufferAttribute)dst.set(a.array,offset);
+              else for(let j=0;j<vcount;j++){
+                const start=offset+j*a.itemSize;dst[start]=a.getX(j);
+                if(a.itemSize>1)dst[start+1]=a.getY(j);
+                if(a.itemSize>2)dst[start+2]=a.getZ(j);
+                if(a.itemSize>3)dst[start+3]=a.getW(j);
+              }
+            }
+            for(let j=0;j<icount;j++)index[io+j]=vo+(g.index?g.index.getX(j):j);
+            g.dispose();vo+=vcount;io+=icount;
+          }
+          merged.setIndex(new THREE.BufferAttribute(index,1));merged.computeBoundingSphere();
+          const object=new THREE.Mesh(merged,first.material);object.name='Static batch '+first.material.name;
+          object.castShadow=first.castShadow;object.receiveShadow=first.receiveShadow;wrapper.add(object);
+          for(const mesh of list){mesh.parent?.remove(mesh);mesh.geometry.dispose();}
+        }catch(e){console.warn('Car batch fallback',carIndex,e);}
+      }
+      let after=0;
+      wrapper.traverse(o=>{if(o.isMesh){after++;const mats=Array.isArray(o.material)?o.material:[o.material];
+        if(mats.every(m=>m?.transparent))o.castShadow=false;
+      }});
+      modelDiagnostics[carIndex]={name:carsData[carIndex].name,meshBefore:before,meshAfter:after,triangles,transmissionCount};
+      console.info('Optimized showroom asset',modelDiagnostics[carIndex]);
+      return wrapper;
+    }
+
     function normalizeModel(model) {
       const box = new THREE.Box3().setFromObject(model);
       const size = new THREE.Vector3();
@@ -2105,7 +2225,7 @@ function installParticleControls(){
         if(model) {
           normalizeModel(model);
           try{paintColors[i]=extractCarPaint(model,carsData[i].fallbackPaint);}catch(err){console.warn("Paint sampling failed for "+carsData[i].name,err);paintColors[i]=new THREE.Color(carsData[i].fallbackPaint).convertSRGBToLinear();}
-          group.add(model);
+          group.add(batchStaticCar(model,i));
         }
         else failed.push(carsData[i].name);
         scene.add(group); loadedCars[i]=group; count++;
@@ -2215,6 +2335,7 @@ function installParticleControls(){
       });
       gsap.ticker.add(() => {
         const now=performance.now(),rawDt=(now-prior)/1000,dt=Math.min(.12,rawDt);prior=now;
+        if(renderer.getContext().isContextLost())return;
         updatePerformance(rawDt);
         // All scene elements follow the same distance-based inertial timeline.
         displayedProgress=updateScrollTravel(scrollProgress,dt);
@@ -2222,8 +2343,12 @@ function installParticleControls(){
         camera.position.set(pos.x,pos.y,pos.z);
         currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
         // Follow the active exhibit with the original four-light studio rig.
-        const active=Math.min(carsData.length-1,Math.floor(displayedProgress*carsData.length));
-        for(let k=0;k<loadedCars.length;k++)loadedCars[k].visible=Math.abs(k-active)<=1;
+        const carPhase=displayedProgress*carsData.length,active=Math.min(carsData.length-1,Math.floor(carPhase));
+        const phase=carPhase-active;
+        // Only the current exhibit is rendered; include next only during the dolly.
+        // This avoids uploading the million-triangle Mustang at the beginning of Blue FD.
+        const nextVisible=phase>.70&&active<carsData.length-1;
+        for(let k=0;k<loadedCars.length;k++)loadedCars[k].visible=k===active||(nextVisible&&k===active+1);
         const z=currentLookTarget.z,x=currentLookTarget.x;
         updateStudioLighting(x,z);
         updateEffect(displayedProgress,dt);
@@ -2232,6 +2357,7 @@ function installParticleControls(){
       });
       window.showroom = {get progress(){return displayedProgress;},get scrollVelocity(){return travel.velocity;},get particleSpline(){return particleSpline;},
         get particleObject(){return effect.points;},get handLoaded(){return !!handRig;},get activeParticles(){return activeParticleCount();},get handOpen(){return handRig?.open||0;},get idlePosition(){return idleTrack.offset.clone();},loadHand:loadHandFile,triggerHand,get loadedCars(){return loadedCars;},
+        get diagnostics(){return {fps:Math.round(1000/Math.max(1,frameAverage)),tier:performanceTier,requestedParticles:EFFECT.count,activeParticles:activeParticleCount(),models:modelDiagnostics,contextLost:renderer.getContext().isContextLost()};},
         get paintColors(){return paintColors.map(c=>c?.clone().convertLinearToSRGB().getHexString());},
         seek(p){window.scrollTo(0,sat(p)*(document.documentElement.scrollHeight-innerHeight));}};
     }
