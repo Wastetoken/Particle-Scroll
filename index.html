@@ -220,15 +220,15 @@ const MOBILE_GPU=matchMedia('(pointer: coarse)').matches||innerWidth<700;
 const PARTICLE_CAPACITY=MOBILE_GPU?128000:252000;
 const GPU_PROFILE={pixelRatio:MOBILE_GPU?1.25:2,liquidScale:MOBILE_GPU?.55:.85,shadowSize:MOBILE_GPU?2048:4096};
 const EFFECT = {
-  count:MOBILE_GPU?80000:252000, radius:.35, turbulence:0.00,
-  curlScale:.20, tail:0.00, speed:1.14, size:2.40, attraction:1.00,
-  circulation:.05, filaments:2.50, twist:0.00, referenceFlow:true,
-  carCollision:true, collisionPadding:.04, liquidSurface:!MOBILE_GPU, liquidGloss:2.00, liquidSplat:3.50,
-  studioKey:3.30, studioFill:1.05, studioRim:1.20, studioTop:1.15,
-  studioExposure:.70, studioReflections:.45, studioVignette:.17,
+  count:MOBILE_GPU?80000:252000, radius:0.67, turbulence:0.00,
+  curlScale:0.20, tail:0.04, speed:1.14, size:0.40, attraction:1.00,
+  circulation:0.72, filaments:0.00, twist:2.50, referenceFlow:true,
+  carCollision:true, collisionPadding:0.04, liquidSurface:!MOBILE_GPU, liquidGloss:0.00, liquidSplat:3.50,
+  studioKey:4.00, studioFill:0.35, studioRim:0.35, studioTop:0.25,
+  studioExposure:0.45, studioReflections:0.45, studioVignette:0.17,
   shadowStrength:1.00, exposure:1.48, color:'#ffffff', idle:true,
-  autoColor:true, cursorField:true, cursorRadius:260, cursorPull:0.00,
-  cursorDetract:2.50, cursorDrift:2.50, cursorRecovery:.30,
+  autoColor:true, cursorField:true, cursorRadius:260, cursorPull:1.10,
+  cursorDetract:0.00, cursorDrift:0.25, cursorRecovery:0.30,
   scrollElasticity:1.00
 };
 let effect, keyLight, fillLight, rimLight, topLight, ambientLight, poseAt, particleSpline, displayedProgress = 0;
