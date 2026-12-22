@@ -652,8 +652,8 @@ function captureCollisionDepth(group,center,half,axis,sign,target,captureScene){
   const right=v3().setFromMatrixColumn(cam.matrixWorld,0),up=v3().setFromMatrixColumn(cam.matrixWorld,1);
   return {depth:closed, right,up,direction,half,R,near:cam.near,far:cam.far};
 }
-function buildCarCollisionAtlas(){
-  const N=COLLISION_N,W=N*carsData.length,H=N*N,atlas=new Uint8Array(W*H*4),meta=new Float32Array(carsData.length*4);
+function buildCarCollisionAtlas(requestedIndex,existing){
+  const N=COLLISION_N,W=N*carsData.length,H=N*N,atlas=existing.texture.image.data,meta=existing.bounds.image.data;
   const oldRT=renderer.getRenderTarget(),oldClear=renderer.getClearColor(new THREE.Color()).clone(),oldAlpha=renderer.getClearAlpha();
   const oldAuto=renderer.autoClear,oldShadows=renderer.shadowMap.enabled;
   const target=new THREE.WebGLRenderTarget(96,96,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false});
@@ -662,16 +662,16 @@ function buildCarCollisionAtlas(){
   captureScene.overrideMaterial=depthMaterial;
   try{
     renderer.autoClear=true;renderer.shadowMap.enabled=false;renderer.setClearColor(0xffffff,1);
-    for(let i=0;i<loadedCars.length;i++){
+    for(let i=requestedIndex;i<=requestedIndex;i++){
       const group=loadedCars[i],box=new THREE.Box3().setFromObject(group);
       if(box.isEmpty())continue;
       const center=box.getCenter(v3()),size=box.getSize(v3());
       const half=Math.max(size.x,size.y,size.z)*.5+.65,step=2*half/N;
       // Reparent only during capture; its absolute showroom coordinates do not change.
-      scene.remove(group);captureScene.add(group);
+      const wasVisible=group.visible;group.visible=true;scene.remove(group);captureScene.add(group);
       let captures=[];
       try{for(let axis=0;axis<3;axis++)for(const sign of [-1,1])captures.push(captureCollisionDepth(group,center,half,axis,sign,target,captureScene));}
-      finally{captureScene.remove(group);scene.add(group);}
+      finally{captureScene.remove(group);scene.add(group);group.visible=wasVisible;}
       const occ=new Uint8Array(N*N*N);let occupied=0;
       const q=v3();
       for(let z=0;z<N;z++)for(let y=0;y<N;y++)for(let x=0;x<N;x++){
@@ -702,11 +702,26 @@ function buildCarCollisionAtlas(){
     renderer.setRenderTarget(oldRT);renderer.setClearColor(oldClear,oldAlpha);renderer.autoClear=oldAuto;renderer.shadowMap.enabled=oldShadows;
     depthMaterial.dispose();target.dispose();
   }
-  const tex=new THREE.DataTexture(atlas,W,H,THREE.RGBAFormat,THREE.UnsignedByteType);
-  tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.generateMipmaps=false;tex.needsUpdate=true;
-  const bounds=particleDataTexture(meta,carsData.length,1);
-  return {texture:tex,bounds,valid:meta.filter((v,i)=>i%4===3&&v>0).length};
+  existing.texture.needsUpdate=true;existing.bounds.needsUpdate=true;
+  existing.valid=meta.filter((v,i)=>i%4===3&&v>0).length;
 }
+function emptyCollisionAtlas(){
+  const N=COLLISION_N,tex=new THREE.DataTexture(new Uint8Array(N*carsData.length*N*N*4),N*carsData.length,N*N,THREE.RGBAFormat,THREE.UnsignedByteType);
+  tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.generateMipmaps=false;tex.needsUpdate=true;
+  return {texture:tex,bounds:particleDataTexture(new Float32Array(carsData.length*4),carsData.length,1),valid:0};
+}
+function queueCollisionCapture(colliders){
+  let index=0;
+  const job=()=>{
+    if(index>=loadedCars.length)return;
+    try{buildCarCollisionAtlas(index++,colliders);}
+    catch(e){console.warn('Deferred car collision capture failed',e);}
+    const checkbox=document.getElementById('p-car-collision');if(checkbox)checkbox.disabled=false;
+    if(index<loadedCars.length)setTimeout(job,180);
+  };
+  setTimeout(job,1000);
+}
+
 const COLLISION_GLSL=`
 uniform sampler2D uCollisionAtlas,uCollisionBounds;
 uniform float uCollisionEnabled,uCollisionPadding,uCarSpacing;
@@ -746,7 +761,7 @@ uniform float uTravelDirection;
 uniform sampler2D uPath,uGlyph,uPaint;
 uniform float uProgress,uTime,uRadius,uCurl,uTurb,uTail,uSize,uAttract,uForm,uWrite,uCar,uTitleWidth,uTitleHeight,uPxScale,uShadowPass;
 uniform vec3 uTitleCenter,uTitleRight,uTitleUp;
-uniform vec3 uElasticOffset;
+uniform vec3 uElasticOffset,uIdleOffset;
 uniform float uFlowClock,uFilaments,uTwist,uUseSimulation,uPointLimit,uLiquidRadiusScale;
 varying float vViewDepth,vLiquidRadius;
 uniform sampler2D uSimState;
@@ -853,7 +868,7 @@ void main(){
   float birth=uFlowClock-age;
   float lag=pow(age,2.45), t=uProgress-lag*uTail*uTravelDirection;
   float lifeFade=uUseSimulation>.5?smoothstep(0.,.18,sim.w):smoothstep(.0,.055,age)*(1.-smoothstep(.77,1.,age));
-  vec3 center=pathAt(uUseSimulation>.5?uProgress:t);
+  vec3 center=pathAt(uUseSimulation>.5?uProgress:t)+uIdleOffset;
   vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
   vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
   vec3 up=normalize(cross(tangent,side));
@@ -891,7 +906,7 @@ void main(){
   if(uHandReady>.001 && laneId<2.){
     float slot=mod(floor(aIndex/11.)*67.,8192.);
     vec4 handSample=texture2D(uHandTexture,vec2((mod(slot,128.)+.5)/128.,(floor(slot/128.)+.5)/64.));
-    vec3 wrist=pathAt(uProgress)+uElasticOffset*.56-uFaceForward*uRadius*(.83+.25*uHandSpeed);
+    vec3 wrist=pathAt(uProgress)+uIdleOffset+uElasticOffset*.56-uFaceForward*uRadius*(.83+.25*uHandSpeed);
     float scale=uRadius*uHandSize;
     if(laneId<.5){
       vec3 q=handSample.xyz;
@@ -1088,7 +1103,7 @@ const SIM_PATH=PARTICLE_VERTEX.slice(PARTICLE_VERTEX.indexOf('vec3 pathAt('),PAR
 const REFERENCE_SIM_FRAGMENT=`
 uniform sampler2D uState,uSeed,uPath;
 uniform float uDelta,uClock,uCurl,uTurb,uTwist,uFilaments,uCirculation,uActive,uProgress,uPrevProgress,uRadius,uTail;
-uniform vec3 uPointerOrigin,uPointerDir,uElasticOffset;
+uniform vec3 uPointerOrigin,uPointerDir,uElasticOffset,uIdleOffset,uPrevIdleOffset;
 uniform float uPointerAmount,uPointerRadius,uPointerStrength,uCursorDetract,uCursorTime;
 uniform vec4 uCursorLobes[4];
 ${REFERENCE_CURL}
@@ -1103,7 +1118,7 @@ void main(){
   float dt=uDelta;
   float life=old.w-dt*uCirculation*(.90+.20*seed.w);
   vec3 position=old.xyz;
-  vec3 head=pathAt(uProgress);
+  vec3 head=pathAt(uProgress)+uIdleOffset;
   vec3 tangent=normalize(pathAt(uProgress+.0007)-pathAt(uProgress-.0007)+vec3(.00001));
   vec3 across=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
   vec3 up=normalize(cross(tangent,across));
@@ -1119,7 +1134,7 @@ void main(){
   }else{
     // Move the reference frame, not the cloud: recently emitted particles
     // remain in the wake. Limit inherited travel on fast scroll jumps.
-    vec3 move=(pathAt(uPrevProgress)-head)/radius;
+    vec3 move=(pathAt(uPrevProgress)+uPrevIdleOffset-head)/radius;
     move*=min(1.,.40/max(.0001,length(move)));
     position+=move*clamp(uTail*43.,0.,.82);
     float age=1.-life;
@@ -1184,7 +1199,7 @@ function createReferenceSimulation(sphere,seeds,shared){
     const uniforms={
       uState:U(init),uSeed:U(seed),uDelta:U(0),uClock:U(0),uCirculation:U(EFFECT.circulation),uActive:U(EFFECT.count),
       uPath:shared.uPath,uCollisionAtlas:shared.uCollisionAtlas,uCollisionBounds:shared.uCollisionBounds,uCollisionEnabled:shared.uCollisionEnabled,uCollisionPadding:shared.uCollisionPadding,uCarSpacing:shared.uCarSpacing,uCurl:shared.uCurl,uTurb:shared.uTurb,uTwist:shared.uTwist,uFilaments:shared.uFilaments,
-      uProgress:shared.uProgress,uPrevProgress:U(0),uElasticOffset:shared.uElasticOffset,uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
+      uProgress:shared.uProgress,uPrevProgress:U(0),uElasticOffset:shared.uElasticOffset,uIdleOffset:shared.uIdleOffset,uPrevIdleOffset:U(v3()),uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
       uPointerDir:shared.uPointerDir,uPointerAmount:shared.uPointerAmount,uPointerRadius:shared.uPointerRadius,
       uPointerStrength:shared.uPointerStrength,uCursorDetract:shared.uCursorDetract,uCursorTime:shared.uCursorTime,uCursorLobes:shared.uCursorLobes
     };
@@ -1192,7 +1207,7 @@ function createReferenceSimulation(sphere,seeds,shared){
       fragmentShader:REFERENCE_SIM_FRAGMENT,depthWrite:false,depthTest:false,toneMapped:false});
     const simScene=new THREE.Scene(),camera=new THREE.Camera(),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
     quad.frustumCulled=false;simScene.add(quad);
-    return {a,b,init,seed,uniforms,scene:simScene,camera,hasFrame:false,clock:0,previousProgress:0};
+    return {a,b,init,seed,uniforms,scene:simScene,camera,hasFrame:false,clock:0,previousProgress:0,previousIdle:v3(),accumulator:0};
   }catch(error){
     if(a)a.dispose();if(b)b.dispose();seed.dispose();
     console.warn('Reference curl GPU simulation unavailable; using procedural flow.',error);
@@ -1207,14 +1222,19 @@ function stepReferenceSimulation(dt){
   if(!EFFECT.idle||EFFECT.speed<=0){
     u.uSimState.value=sim.hasFrame?sim.a.texture:sim.init;sim.previousProgress=u.uProgress.value;return;
   }
-  const step=Math.min(.085,dt*EFFECT.speed);
+  // Expensive 262k-texel advection is capped independently of rendering.
+  sim.accumulator=Math.min(.085,sim.accumulator+dt);
+  if(sim.accumulator<1/(performanceTier>=2?22:coarseInput?28:36))return;
+  const step=Math.min(.085,sim.accumulator*EFFECT.speed);sim.accumulator=0;
   sim.clock+=step;
   sim.uniforms.uDelta.value=step;
   sim.uniforms.uClock.value=sim.clock;
   sim.uniforms.uPrevProgress.value=sim.previousProgress;
+  sim.uniforms.uPrevIdleOffset.value.copy(sim.previousIdle);
+  sim.previousIdle.copy(u.uIdleOffset.value);
   sim.previousProgress=u.uProgress.value;
   sim.uniforms.uCirculation.value=EFFECT.circulation;
-  sim.uniforms.uActive.value=EFFECT.count;
+  sim.uniforms.uActive.value=activeParticleCount();
   sim.uniforms.uState.value=sim.hasFrame?sim.a.texture:sim.init;
   const previous=renderer.getRenderTarget();
   try{
@@ -1381,7 +1401,7 @@ function makeLiquidPipeline(g,shared){
     const gl=renderer.getContext();
     if(!renderer.capabilities.isWebGL2||!gl.getExtension('EXT_color_buffer_float'))throw Error('WebGL 2 float surface buffers unavailable');
     const size=renderer.getDrawingBufferSize(new THREE.Vector2());
-    const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y)),w=Math.max(1,Math.floor(W*.85)),h=Math.max(1,Math.floor(H*.85));
+    const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y)),initialScale=coarseInput?.65:.76,w=Math.max(1,Math.floor(W*initialScale)),h=Math.max(1,Math.floor(H*initialScale));
     const opaque=new THREE.WebGLRenderTarget(W,H,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false});
     opaque.depthTexture=new THREE.DepthTexture(W,H,THREE.UnsignedIntType);opaque.depthTexture.minFilter=opaque.depthTexture.magFilter=THREE.NearestFilter;
     const precision={type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false};
@@ -1409,13 +1429,35 @@ function makeLiquidPipeline(g,shared){
   }catch(error){console.warn('Liquid compositor disabled',error);EFFECT.liquidSurface=false;return null;}
   finally{renderer.setRenderTarget(previous);}
 }
+let performanceTier=0,frameAverage=16.7,performanceCheck=0,fastSeconds=0,renderFrame=0;
+const performanceCaps=[252000,180000,128000,80000];
+const liquidScales=[.76,.68,.59,.52];
+function activeParticleCount(){return Math.min(EFFECT.count,performanceCaps[performanceTier]);}
+function updatePerformance(rawDt){
+  if(document.hidden)return;
+  if(rawDt>0&&rawDt<2)frameAverage+=(Math.min(250,rawDt*1000)-frameAverage)*.065;
+  if(rawDt>.18&&rawDt<2&&performanceTier<3){performanceTier++;fastSeconds=0;performanceCheck=0;}
+  performanceCheck+=rawDt;
+  if(performanceCheck>=1.3){
+    if(frameAverage>38&&performanceTier<3){performanceTier++;fastSeconds=0;}
+    else if(frameAverage<19){fastSeconds+=performanceCheck;if(fastSeconds>9&&performanceTier>0){performanceTier--;fastSeconds=0;}}
+    else fastSeconds=0;
+    performanceCheck=0;
+  }
+  effect.g.setDrawRange(0,activeParticleCount());
+  const label=document.getElementById('p-count');if(label)label.title='Active particles: '+activeParticleCount().toLocaleString();
+}
 function renderShowroom(){
+  renderFrame++;
+  renderer.shadowMap.needsUpdate=renderFrame%(performanceTier>=2?3:performanceTier===1?2:1)===0||!keyLight.shadow.map;
   const l=effect&&effect.liquid;
   if(!l||!EFFECT.liquidSurface){renderer.render(scene,camera);return;}
   const size=renderer.getDrawingBufferSize(new THREE.Vector2());
   const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y));
-  if(W!==l.W||H!==l.H){
-    l.W=W;l.H=H;l.w=Math.max(1,Math.floor(W*.85));l.h=Math.max(1,Math.floor(H*.85));
+  const scale=Math.min(coarseInput?.65:.76,liquidScales[performanceTier]);
+  const w=Math.max(1,Math.floor(W*scale)),h=Math.max(1,Math.floor(H*scale));
+  if(W!==l.W||H!==l.H||w!==l.w||h!==l.h){
+    l.W=W;l.H=H;l.w=w;l.h=h;
     l.opaque.setSize(W,H);l.front.setSize(l.w,l.h);l.normals.setSize(l.w,l.h);
     l.common.uBufferSize.value.set(l.w,l.h);l.resolve.uLiquidTexel.value.set(1/l.w,1/l.h);
   }
@@ -1541,9 +1583,10 @@ function buildHandRig(gltf){
   if(action){action.setLoop(THREE.LoopOnce,1);action.clampWhenFinished=true;action.play();action.paused=true;action.time=0;mixer.update(0);}
   root.updateMatrixWorld(true);
   const records=[],triangles=[],bounds=new THREE.Box3(),a=v3(),b=v3(),c=v3(),ab=v3(),ac=v3();
-  let total=0,wristBone=null;
+  let total=0,wristBone=null,carpalBone=null;
   root.traverse(m=>{
-    if(m.isBone&&/wrist|(?:^|[_ .])hand(?:[_ .]|$)/i.test(m.name)&&!wristBone)wristBone=m;
+    if(m.isBone&&/DIR_Jnt_Root1|wrist/i.test(m.name)&&!wristBone)wristBone=m;
+    if(m.isBone&&/DIR_Jnt_Carpal/i.test(m.name))carpalBone=m;
     if(!m.isMesh||!m.geometry?.attributes?.position)return;
     const g=m.geometry,position=g.attributes.position,index=g.index;
     const r={mesh:m,matrices:m.isSkinnedMesh&&g.attributes.skinIndex&&g.attributes.skinWeight?m.skeleton.bones.map(()=>new THREE.Matrix4()):null,
@@ -1572,13 +1615,30 @@ function buildHandRig(gltf){
   // Shuffle once so any particle count still samples the entire hand.
   for(let j=samples.length-1;j>0;j--){const k=Math.floor(handRandom()*(j+1));[samples[j],samples[k]]=[samples[k],samples[j]];}
   for(const r of records)r.deformed=new Float32Array(r.vertices.length*3);
-  const rig={root,records,samples,bounds,wristBone,mixer,action,clip,phase:0,playing:false,direction:1,lastPhase:-1,
+  const rig={root,records,samples,bounds,wristBone,carpalBone,mixer,action,clip,gesture:10,grip:0,open:0,poseClock:0,
     dirty:true,clock:0,basisX:v3(),basisY:v3(),basisZ:v3(),anchor:v3(),scale:1};
   orientHand(rig);
+  captureHandPoses(rig);
   return rig;
 }
 function orientHand(rig){
   const size=rig.bounds.getSize(v3()),center=rig.bounds.getCenter(v3());
+  if(handAxis==='auto'&&rig.carpalBone&&rig.wristBone){
+    // Verified asset: fingers point down carpal local +X and curl toward -Y.
+    // Map its dorsal +Y to showroom up, so the palm faces DOWN, not up.
+    const q=rig.carpalBone.getWorldQuaternion(new THREE.Quaternion());
+    rig.basisZ.set(1,0,0).applyQuaternion(q).normalize();
+    rig.basisY.set(0,1,0).applyQuaternion(q).normalize();
+    if(handFlip)rig.basisY.negate();
+    rig.basisX.crossVectors(rig.basisY,rig.basisZ).normalize();
+    rig.basisY.crossVectors(rig.basisZ,rig.basisX).normalize();
+    rig.anchor.copy(rig.wristBone.getWorldPosition(v3()));
+    let min=Infinity,max=-Infinity;const v=v3();
+    for(const r of rig.records)for(let i=0;i<r.rest.length;i+=3){
+      const z=v.fromArray(r.rest,i).sub(rig.anchor).dot(rig.basisZ);min=Math.min(min,z);max=Math.max(max,z);
+    }
+    rig.scale=1/Math.max(1e-7,max-min);rig.dirty=true;return;
+  }
   const axis=handAxis==='auto'?(size.x>=size.y&&size.x>=size.z?'x':size.y>=size.z?'y':'z'):handAxis;
   const z=rig.basisZ.set(0,0,0);z[axis]=1;
   let wristAtMin=true;
@@ -1597,7 +1657,7 @@ function orientHand(rig){
   }
   if(handFlip)wristAtMin=!wristAtMin;
   if(!wristAtMin)z.negate();
-  const up=Math.abs(z.y)>.85?v3(0,0,1):v3(0,1,0);
+  const up=Math.abs(z.y)>.85?v3(0,0,-1):v3(0,-1,0);
   rig.basisX.crossVectors(up,z).normalize();rig.basisY.crossVectors(z,rig.basisX).normalize();
   rig.anchor.copy(center);rig.anchor[axis]=wristAtMin?rig.bounds.min[axis]:rig.bounds.max[axis];
   rig.scale=1/Math.max(1e-7,size[axis]);rig.dirty=true;
@@ -1623,29 +1683,66 @@ function sampleAnimatedHand(rig,u){
   u.uHandTexture.value.needsUpdate=true;
   rig.dirty=false;rig.lastPhase=rig.phase;
 }
+// Sample three actual authored poses from Anim01 once, then continuously blend
+// the rig in pose space. No timeline loop, no scrubbing through unwanted fists.
+function captureHandPoses(r){
+  const nodes=[];r.root.traverse(n=>{if(n.isBone||/scaleCompensation/.test(n.name))nodes.push(n);});
+  const snap=()=>nodes.map(n=>({p:n.position.clone(),q:n.quaternion.clone(),s:n.scale.clone()}));
+  const poseAtTime=t=>{if(r.action){r.action.time=Math.min(r.clip.duration-1e-5,t);r.mixer.update(0);}return snap();};
+  r.relaxed=poseAtTime(.042);
+  r.openPose=poseAtTime(1.98);
+  r.graspPose=poseAtTime(1.06);
+  r.nodes=nodes;r.fingerWeights=nodes.map((n,i)=>{
+    const m=n.name.match(/Flng0([123])/i);return {finger:m?Number(m[1]):0,phase:i*1.618};
+  });
+  if(r.action)r.action.stop();
+  r.deltaQ=new THREE.Quaternion();r.axisX=v3(1,0,0);r.axisZ=v3(0,0,1);
+  applyHandPose(r,0);
+}
+function applyHandPose(r,dt){
+  if(!r.nodes)return;
+  const t=r.poseClock,relaxedOpen=.12+.08*Math.sin(t*1.25);
+  for(let i=0;i<r.nodes.length;i++){
+    const n=r.nodes[i],a=r.relaxed[i],b=r.openPose[i],c=r.graspPose[i],f=r.fingerWeights[i];
+    // Stagger the spread and curl by digit; faster travel extends the fingers.
+    const flex=sat(r.open+(1-r.open)*relaxedOpen+.035*Math.sin(t*2.0+f.phase));
+    const grip=sat(r.grip*(.86+.14*Math.sin(f.phase+1.6)));
+    n.position.copy(a.p).lerp(b.p,flex).lerp(c.p,grip);
+    n.scale.copy(a.s).lerp(b.s,flex).lerp(c.s,grip);
+    n.quaternion.copy(a.q).slerp(b.q,flex).slerp(c.q,grip);
+    if(f.finger){
+      // Small local-Z finger flex on top of the skeleton's authored pose.
+      const drift=(1-r.open)*(.025+.025/f.finger)*Math.sin(t*2.25+f.phase);
+      n.quaternion.multiply(r.deltaQ.setFromAxisAngle(r.axisZ,drift));
+    }else if(n===r.carpalBone){
+      // Wrist leads into the travel direction; tiny roll/sway while hovering.
+      n.quaternion.multiply(r.deltaQ.setFromAxisAngle(r.axisX,(1-r.open)*.035*Math.sin(t*1.25)));
+      n.quaternion.multiply(r.deltaQ.setFromAxisAngle(r.axisZ,.035*Math.sin(t*1.6)-r.open*.07));
+    }
+  }
+}
 function updateHand(dt,u){
-  const speed=sat(Math.abs(travel.velocity)/38);
-  handSpeed+=(speed-handSpeed)*(1-Math.exp(-dt/.18));
+  const speed=sat(Math.abs(travel.velocity)/28);
+  handSpeed+=(speed-handSpeed)*(1-Math.exp(-dt/.12));
   handBlend+=((handRig?1:0)-handBlend)*(1-Math.exp(-dt/.23));
   u.uHandSpeed.value=handSpeed;u.uHandReady.value=handBlend;u.uHandSize.value=handSize;
   const r=handRig;if(!r)return;
-  if(r.playing&&r.clip){
-    r.phase=sat(r.phase+r.direction*dt*(.80+handSpeed*.75)/Math.max(.12,r.clip.duration));
-    if((r.direction>0&&r.phase>=1)||(r.direction<0&&r.phase<=0))r.playing=false;
-  }
+  r.poseClock+=dt;r.gesture+=dt;
+  // Fast scroll: reach/open. Slower scroll: relax. A tap makes one grasp/release.
+  const openTarget=ease(speed);
+  r.open+=(openTarget-r.open)*(1-Math.exp(-dt/(openTarget>r.open?.115:.32)));
+  const gesture=r.gesture;
+  const gripTarget=gesture<.20?ease(gesture/.20):gesture<.34?1:gesture<.92?1-ease((gesture-.34)/.58):0;
+  r.grip+=(gripTarget-r.grip)*(1-Math.exp(-dt/.075));
   r.clock+=dt;
-  if(r.dirty||Math.abs(r.phase-r.lastPhase)>1e-5&&r.clock>=1/(matchMedia('(pointer: coarse)').matches?24:40)){
-    if(r.action){r.action.time=r.phase*Math.max(0,r.clip.duration-1e-5);r.mixer.update(0);}
-    sampleAnimatedHand(r,u);r.clock=0;
+  const interval=1/(performanceTier>=2?18:coarseInput?24:30);
+  if(r.dirty||r.clock>=interval){
+    applyHandPose(r,dt);sampleAnimatedHand(r,u);r.clock=0;
   }
 }
 function triggerHand(){
   const r=handRig;if(!r||!r.clip)return;
-  // A second tap during an active action does not reset or loop it.
-  if(r.playing)return;
-  // Each tap plays exactly one traversal, holding its endpoint. The next tap
-  // reverses the authored motion rather than teleporting back to the first frame.
-  r.direction=r.phase>=.999?-1:1;r.playing=true;r.dirty=true;
+  r.gesture=0;
 }
 function installHandGestures(){
   let start=null,lastTouch=0;
@@ -1666,7 +1763,7 @@ function makeHandLoader(){
 }
 function acceptHand(gltf,token){
   if(token!==handRequest)return;
-  try{const r=buildHandRig(gltf);handRig=r;handBlend=0;sampleAnimatedHand(r,effect.shared);handStatus(r.clip?'Hand loaded • tap to animate':'Hand loaded • no animation clip');document.getElementById('hand-picker').hidden=true;}
+  try{const r=buildHandRig(gltf);handRig=r;handBlend=0;sampleAnimatedHand(r,effect.shared);handStatus(r.clip?'Hand loaded • tap to grasp':'Hand loaded • no animation clip');document.getElementById('hand-picker').hidden=true;}
   catch(e){console.error(e);handStatus('Hand error: '+e.message);}
 }
 async function loadHandFile(file){
@@ -1695,11 +1792,7 @@ function installHandControls($){
 function createEffect(){
   const pathData=new Float32Array(SAMPLE_COUNT*4),pathTex=particleDataTexture(pathData,SAMPLE_COUNT,1);
   const glyphs=createGlyphs();
-  let colliders;
-  try{colliders=buildCarCollisionAtlas();}catch(error){console.warn('Car collision capture failed',error);EFFECT.carCollision=false;
-    const empty=new Uint8Array(320*1600*4),tex=new THREE.DataTexture(empty,320,1600,THREE.RGBAFormat);tex.needsUpdate=true;
-    colliders={texture:tex,bounds:particleDataTexture(new Float32Array(32),8,1),valid:0};
-  }
+  const colliders=emptyCollisionAtlas();
   const paletteData=new Float32Array(32);
   for(let k=0;k<carsData.length;k++){
     const col=paintColors[k]||new THREE.Color(carsData[k].fallbackPaint).convertSRGBToLinear();
@@ -1720,7 +1813,7 @@ function createEffect(){
   const shared={
     uFaceForward:U(v3(0,0,1)),uFaceRight:U(v3(1,0,0)),uFaceUp:U(v3(0,1,0)),uTravelDirection:U(1),
     uHandTexture:U(particleDataTexture(handData,128,64)),uHandReady:U(0),uHandSpeed:U(0),uHandSize:U(2.35),
-    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uElasticOffset:U(v3()),uTime:U(0),uFlowClock:U(0),
+    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uElasticOffset:U(v3()),uIdleOffset:U(v3()),uTime:U(0),uFlowClock:U(0),
     uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
     uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
     uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),uPointLimit:U(9),uLiquidRadiusScale:U(1),
@@ -1757,6 +1850,7 @@ function createEffect(){
   effect.sim=createReferenceSimulation(sphere,seeds,shared);
   effect.liquid=makeLiquidPipeline(g,shared);
   rebuildParticleSpline();
+  queueCollisionCapture(colliders);
 }
 function setLightUniforms(){
   const u=effect.lit;
@@ -1771,6 +1865,37 @@ function setLightUniforms(){
 }
 function pointsShadowEnabled(){return !!(effect&&effect.points.castShadow&&renderer.shadowMap.enabled);}
 let eddyTime=0, flowClock=0;
+const coarseInput=matchMedia('(pointer: coarse)').matches;
+const idleTrack={clock:0,quiet:0,blend:0,offset:v3(),previous:v3(),velocity:v3(),local:v3(),goal:v3(),points:[],curve:null};
+function idleWaypoint(){
+  const a=random()*Math.PI*2,r=1.4+random()*1.45;
+  return v3(Math.cos(a)*r,Math.sin(a)*r*.48+.25,(random()-.5)*1.7);
+}
+function idleSegment(){
+  const f=idleTrack;
+  if(!f.points.length)f.points=[idleWaypoint(),v3(),idleWaypoint(),idleWaypoint()];
+  else{f.points.shift();f.points.push(idleWaypoint());}
+  f.curve=new THREE.CatmullRomCurve3(f.points,false,'centripetal');
+}
+function updateIdleTrack(dt,u){
+  const f=idleTrack,scrolling=Math.abs(travel.velocity)>.45||Math.abs(scrollProgress-displayedProgress)>.0004;
+  f.quiet=scrolling?0:f.quiet+dt;
+  const wanted=EFFECT.idle&&f.quiet>.45?1:0;
+  f.blend+=(wanted-f.blend)*(1-Math.exp(-dt/(wanted?.65:.28)));
+  if(!f.curve)idleSegment();
+  if(wanted||f.blend>.025){
+    f.clock+=dt*.36;
+    while(f.clock>=1){f.clock-=1;idleSegment();}
+    // Only the center span of the four-point Catmull-Rom path is traversed.
+    f.curve.getPoint((1+f.clock)/3,f.local);
+  }
+  f.previous.copy(f.offset);
+  f.goal.copy(f.local).applyQuaternion(camera.quaternion).multiplyScalar(f.blend);
+  f.offset.lerp(f.goal,1-Math.exp(-dt/.12));
+  f.velocity.copy(f.offset).sub(f.previous).divideScalar(Math.max(.001,dt));
+  u.uIdleOffset.value.copy(f.offset);
+}
+
 const faceFrame={q:new THREE.Quaternion(),goal:new THREE.Quaternion(),matrix:new THREE.Matrix4(),
   a:v3(),b:v3(),forward:v3(),right:v3(),up:v3(),worldUp:v3(0,1,0),direction:1,ready:false};
 function updateFaceFrame(p,dt,u){
@@ -1783,6 +1908,12 @@ function updateFaceFrame(p,dt,u){
   f.forward.copy(f.b).sub(f.a);
   if(f.forward.lengthSq()>1e-8){
     f.forward.normalize().multiplyScalar(f.direction);
+    if(idleTrack.blend>.075&&idleTrack.velocity.lengthSq()>.008){
+      const idleDir=idleTrack.velocity.clone().normalize();
+      f.forward.lerp(idleDir,ease(idleTrack.blend));
+      if(f.forward.lengthSq()<.002)f.forward.copy(idleDir);
+      f.forward.normalize();
+    }
     // Use a stable perpendicular when flying almost vertically.
     f.right.crossVectors(f.worldUp,f.forward);
     if(f.right.lengthSq()<.0025){
@@ -1827,6 +1958,7 @@ function updateEffect(p,dt){
   effect.titleUniforms.uOpacity.value=write.opacity;
   effect.title.visible=phase>=WRITE.start&&write.opacity>.001;
   effect.lit.uAutoColor.value=EFFECT.autoColor?1:0;
+  updateIdleTrack(dt,u);
   updateFaceFrame(p,dt,u);
   updateHand(dt,u);
   updatePointerField(dt,u);
@@ -1891,11 +2023,11 @@ function installParticleControls(){
         antialias: true
       });
       renderer.setSize(innerWidth, innerHeight);
-      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.setPixelRatio(Math.min(devicePixelRatio, coarseInput?1:1.35));
       renderer.outputEncoding = THREE.sRGBEncoding;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.1;
-      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.enabled = true;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       document.getElementById('webgl-container').appendChild(renderer.domElement);
       // Dynamic-range studio environment is local; no remote HDR is required.
@@ -1905,7 +2037,7 @@ function installParticleControls(){
       const key = new THREE.DirectionalLight(0xfff7ef, EFFECT.studioKey);
       key.position.set(12, 18, 10);
       key.castShadow = true;
-      key.shadow.mapSize.set(innerWidth<700?2048:4096,innerWidth<700?2048:4096);
+      key.shadow.mapSize.set(coarseInput?1024:2048,coarseInput?1024:2048);
       key.shadow.radius = 4;
       keyLight=key; scene.add(key); scene.add(key.target);
       Object.assign(key.shadow.camera,{left:-15,right:15,top:15,bottom:-15,near:1,far:65});
@@ -2082,13 +2214,16 @@ function installParticleControls(){
         }
       });
       gsap.ticker.add(() => {
-        const now=performance.now(),dt=Math.min(.12,(now-prior)/1000);prior=now;
+        const now=performance.now(),rawDt=(now-prior)/1000,dt=Math.min(.12,rawDt);prior=now;
+        updatePerformance(rawDt);
         // All scene elements follow the same distance-based inertial timeline.
         displayedProgress=updateScrollTravel(scrollProgress,dt);
         const pos=poseAt(displayedProgress);
         camera.position.set(pos.x,pos.y,pos.z);
         currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
         // Follow the active exhibit with the original four-light studio rig.
+        const active=Math.min(carsData.length-1,Math.floor(displayedProgress*carsData.length));
+        for(let k=0;k<loadedCars.length;k++)loadedCars[k].visible=Math.abs(k-active)<=1;
         const z=currentLookTarget.z,x=currentLookTarget.x;
         updateStudioLighting(x,z);
         updateEffect(displayedProgress,dt);
@@ -2096,7 +2231,7 @@ function installParticleControls(){
         renderShowroom();
       });
       window.showroom = {get progress(){return displayedProgress;},get scrollVelocity(){return travel.velocity;},get particleSpline(){return particleSpline;},
-        get particleObject(){return effect.points;},get handLoaded(){return !!handRig;},loadHand:loadHandFile,triggerHand,get loadedCars(){return loadedCars;},
+        get particleObject(){return effect.points;},get handLoaded(){return !!handRig;},get activeParticles(){return activeParticleCount();},get handOpen(){return handRig?.open||0;},get idlePosition(){return idleTrack.offset.clone();},loadHand:loadHandFile,triggerHand,get loadedCars(){return loadedCars;},
         get paintColors(){return paintColors.map(c=>c?.clone().convertLinearToSRGB().getHexString());},
         seek(p){window.scrollTo(0,sat(p)*(document.documentElement.scrollHeight-innerHeight));}};
     }
@@ -2105,10 +2240,10 @@ function installParticleControls(){
     function updateUI(progress) {
       const idx = Math.min(carsData.length - 1, Math.floor(progress * carsData.length));
       const d = carsData[idx];
-      currentTextIndex = idx;
+      if(idx!==currentTextIndex){currentTextIndex=idx;
       document.getElementById('car-desc').innerText = d.desc;
       document.getElementById('car-index').innerText = `0${idx+1} / 08`;
-      document.getElementById('info-container').classList.add('active');
+      document.getElementById('info-container').classList.add('active');}
       document.getElementById('page-progress').style.height = `${progress*100}%`;
     }
     init();
