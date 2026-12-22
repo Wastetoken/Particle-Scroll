@@ -219,6 +219,7 @@
 const EFFECT = {
   count: innerWidth < 700 ? 80000 : 180000, radius: .35, turbulence: 2.3,
   curlScale: .70, tail: .019, speed: .57, size: 1.12, attraction: 1,
+  circulation:.42, filaments:1.10, twist:.95, referenceFlow:true,
   shadowStrength: 1, exposure: 1.36, color: '#ffffff', idle: true,
   autoColor:true, cursorField:true, cursorRadius:128, cursorPull:1.20,
   cursorDetract:1.05, cursorDrift:1.0, cursorRecovery:.30
@@ -496,6 +497,8 @@ attribute float aIndex;
 uniform sampler2D uPath,uGlyph,uPaint;
 uniform float uProgress,uTime,uRadius,uCurl,uTurb,uTail,uSize,uAttract,uForm,uWrite,uCar,uTitleWidth,uTitleHeight,uPxScale,uShadowPass;
 uniform vec3 uTitleCenter,uTitleRight,uTitleUp;
+uniform float uFlowClock,uFilaments,uTwist,uUseSimulation;
+uniform sampler2D uSimState;
 uniform vec3 uPointerOrigin,uPointerDir;
 uniform float uPointerAmount,uPointerRadius,uPointerStrength,uCarSpacing;
 uniform float uCursorDetract,uCursorTime;
@@ -568,26 +571,62 @@ vec3 field(vec3 q){
   return vortex(q)*.5+vortex(q*2.13+vec3(1.7,-2.1,.5))*.23+
     vortex(q*4.17+vec3(-3.,1.,2.))*.09;
 }
+// Reconstruct a continuous, age-parameterized streamline from a seeded
+// emission point. The four small advection steps are deterministic, so camera
+// scrubbing never depends on a previous GPU frame.
+vec3 advectParcel(vec3 seed,float age,float birth,float pathT){
+  vec3 parcel=seed*.78;
+  float duration=age*2.8;
+  float h=duration*.25;
+  for(int k=0;k<4;k++){
+    float a=age*(float(k)+.5)*.25;
+    float clock=birth+a;
+    vec3 q=parcel*(1.65+uCurl*1.15)+vec3(pathT*27.+clock*.77,clock*.57,-clock*.43);
+    // Advect through a coherent curl field rather than scaling all particles
+    // in phase. Vorticity, axial shear and asymmetric confinement coexist.
+    vec3 velocity=field(q)*(.30+.31*uTurb);
+    vec3 axis=normalize(vec3(.34*sin(clock*1.8+parcel.z),.44*cos(clock*1.31),1.));
+    velocity+=cross(axis,parcel)*(.36+.52*uTwist)*(1.+.35*sin(parcel.z*2.1+clock));
+    velocity-=parcel*max(0.,length(parcel)-1.12)*.34;
+    parcel+=velocity*h;
+  }
+  return parcel*min(1.,2.7/max(.001,length(parcel)));
+}
 void main(){
-  float lag=pow(aSeed.x,2.45), t=uProgress-lag*uTail;
+  // New parcels enter at the head, travel along the spline's trailing branch,
+  // and retire gradually. The life fade hides recycling rather than teleporting
+  // visible particles back to the head.
+  vec4 sim=texture2D(uSimState,vec2((mod(aIndex,512.)+.5)/512.,(floor(aIndex/512.)+.5)/512.));
+  float age=uUseSimulation>.5?1.-clamp(sim.w,0.,1.):fract(aSeed.x+uFlowClock);
+  float birth=uFlowClock-age;
+  float lag=pow(age,2.45), t=uProgress-lag*uTail;
+  float lifeFade=smoothstep(.0,.055,age)*(1.-smoothstep(.77,1.,age));
   vec3 center=pathAt(t);
   vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
   vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
   vec3 up=normalize(cross(tangent,side));
-  float phase=t*122.+uTime;
-  float rot=phase*.7+lag*6.5;
-  vec2 xy=mat2(cos(rot),-sin(rot),sin(rot),cos(rot))*aSphere.xy;
-  float puff=(.72+.36*sin(phase*1.9+lag*9.));
-  float spread=uRadius*(.58+lag*1.55)*puff;
-  vec3 local=(side*xy.x+up*xy.y+tangent*aSphere.z*.80)*spread;
-  // Repeated field warps stretch the cloud into billowing filaments and coherent lobes.
-  vec3 q=(local/uRadius)*2.3*uCurl+vec3(t*32.,phase*.17,phase*.11);
-  vec3 warp1=field(q);
-  vec3 warp2=field(q+warp1*.92+vec3(.3,1.4,-.2));
-  vec3 warp3=field(q+warp2*1.25+vec3(2.1,-.7,.4));
-  vec3 p=center+local+(warp1*.52+warp2*.38+warp3*.20)*spread*uTurb;
+  vec3 parcel=uUseSimulation>.5?sim.xyz:advectParcel(aSphere,age,birth,t);
+  // Unequal stream branches separate in midlife, coil along the tail and
+  // converge again. Their phase, handedness and width intentionally differ.
+  float lane=min(2.,floor(aSeed.w*3.));
+  float hand=lane<.5?1.:(lane<1.5?-1.:.63);
+  float branchPhase=lane*2.19+.37*sin(lane*2.4)+birth*(1.44+lane*.19)
+    +hand*age*(3.9+uTwist*3.8);
+  float split=smoothstep(.10,.36,age)*(1.-smoothstep(.63,.97,age));
+  float branchAmplitude=split*uFilaments*(1.18+.39*sin(birth*1.47+lane*2.7));
+  vec2 strand=vec2(cos(branchPhase),sin(branchPhase+.27*sin(age*7.+lane)))*branchAmplitude;
+  vec3 branch=vec3(strand,.24*split*uFilaments*sin(branchPhase*1.4));
+  // Stretch the filament in its local direction of travel. The dense head
+  // stays compact; outward dispersion depends on individual parcel age.
+  float spread=uRadius*(.60+lag*1.50);
+  // Narrow each branch while it separates, so distinct ribbons emerge.
+  parcel.xy*=mix(1.,.49,split*min(1.,uFilaments*.78));
+  parcel.z*=1.+split*.34;
+  vec3 advected=uUseSimulation>.5?sim.xyz:parcel+branch;
+  vec3 local=(side*advected.x+up*advected.y+tangent*advected.z*.87)*spread;
   float wisps=step(.94,aSeed.w);
-  p+=local*wisps*(.9+lag*1.1);
+  vec3 shedding=(side*strand.x+up*strand.y-tangent*.3)*spread;
+  vec3 p=center+local+wisps*(local*.64+shedding*.9);
   p.y=max(.045,p.y);
   // Only a fraction peels from the stream to deposit ink; the main cloud never collapses.
   float eligible=1.-smoothstep(uAttract*.32-.025,uAttract*.32+.025,aSeed.y);
@@ -599,19 +638,287 @@ void main(){
   vec3 goal=uTitleCenter+uTitleRight*glyph.x*uTitleWidth+uTitleUp*glyph.y*uTitleHeight;
   goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
   p=mix(p,goal,form);
-  p=distortCursor(p,aSeed.y,form);
+  p=mix(p,distortCursor(p,aSeed.y,form),uUseSimulation>.5?.42:1.);
   p.y=max(.045,p.y);
   vPaint=mix(paintAt(-center.z/uCarSpacing),paintAt(uCar),form);
   vWorld=p;
-  vNormal=normalize(mix(normalize(local+warp1*.3+vec3(.0001)),normalize(cross(uTitleRight,uTitleUp)),form));
+  vNormal=normalize(mix(normalize(local+vec3(.0001)),normalize(cross(uTitleRight,uTitleUp)),form));
   vForm=form;vSpark=pow(aSeed.z,9.);
-  vAlpha=mix(pow(1.-lag,1.35)*(.19+.54*aSeed.w),.82,form)*mix(1.,.44,wisps);
+  vAlpha=mix(pow(1.-lag,1.35)*(.19+.54*aSeed.w),.82,form)*mix(1.,.44,wisps)*lifeFade;
   float diameter=mix(.014+.036*pow(aSeed.z,2.5),.013+.020*aSeed.z,form)*uSize;
   vec4 mv=modelViewMatrix*vec4(p,1.);
   gl_PointSize=clamp(diameter*uPxScale/mix(max(.15,-mv.z),1.,uShadowPass),.65,9.);
   gl_Position=projectionMatrix*mv;
 }
 `;
+// 4D simplex noise derivatives and multi-octave curl adapted from the
+// supplied MIT-licensed Edan Kwan particle simulator (The Spirit).
+// The original's unrelated canvas/volume-color system is not imported.
+const REFERENCE_CURL = `
+vec4 mod289(vec4 x) {
+    return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+
+float mod289(float x) {
+    return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+
+vec4 permute(vec4 x) {
+    return mod289(((x*34.0)+1.0)*x);
+}
+
+float permute(float x) {
+    return mod289(((x*34.0)+1.0)*x);
+}
+
+vec4 taylorInvSqrt(vec4 r) {
+    return 1.79284291400159 - 0.85373472095314 * r;
+}
+
+float taylorInvSqrt(float r) {
+    return 1.79284291400159 - 0.85373472095314 * r;
+}
+
+vec4 grad4(float j, vec4 ip) {
+    const vec4 ones = vec4(1.0, 1.0, 1.0, -1.0);
+    vec4 p,s;
+
+    p.xyz = floor( fract (vec3(j) * ip.xyz) * 7.0) * ip.z - 1.0;
+    p.w = 1.5 - dot(abs(p.xyz), ones.xyz);
+    s = vec4(lessThan(p, vec4(0.0)));
+    p.xyz = p.xyz + (s.xyz*2.0 - 1.0) * s.www;
+
+    return p;
+}
+
+#define F4 0.309016994374947451
+
+vec4 simplexNoiseDerivatives (vec4 v) {
+    const vec4  C = vec4( 0.138196601125011,0.276393202250021,0.414589803375032,-0.447213595499958);
+
+    vec4 i  = floor(v + dot(v, vec4(F4)) );
+    vec4 x0 = v -   i + dot(i, C.xxxx);
+
+    vec4 i0;
+    vec3 isX = step( x0.yzw, x0.xxx );
+    vec3 isYZ = step( x0.zww, x0.yyz );
+    i0.x = isX.x + isX.y + isX.z;
+    i0.yzw = 1.0 - isX;
+    i0.y += isYZ.x + isYZ.y;
+    i0.zw += 1.0 - isYZ.xy;
+    i0.z += isYZ.z;
+    i0.w += 1.0 - isYZ.z;
+
+    vec4 i3 = clamp( i0, 0.0, 1.0 );
+    vec4 i2 = clamp( i0-1.0, 0.0, 1.0 );
+    vec4 i1 = clamp( i0-2.0, 0.0, 1.0 );
+
+    vec4 x1 = x0 - i1 + C.xxxx;
+    vec4 x2 = x0 - i2 + C.yyyy;
+    vec4 x3 = x0 - i3 + C.zzzz;
+    vec4 x4 = x0 + C.wwww;
+
+    i = mod289(i);
+    float j0 = permute( permute( permute( permute(i.w) + i.z) + i.y) + i.x);
+    vec4 j1 = permute( permute( permute( permute (
+             i.w + vec4(i1.w, i2.w, i3.w, 1.0 ))
+           + i.z + vec4(i1.z, i2.z, i3.z, 1.0 ))
+           + i.y + vec4(i1.y, i2.y, i3.y, 1.0 ))
+           + i.x + vec4(i1.x, i2.x, i3.x, 1.0 ));
+
+    vec4 ip = vec4(1.0/294.0, 1.0/49.0, 1.0/7.0, 0.0) ;
+
+    vec4 p0 = grad4(j0,   ip);
+    vec4 p1 = grad4(j1.x, ip);
+    vec4 p2 = grad4(j1.y, ip);
+    vec4 p3 = grad4(j1.z, ip);
+    vec4 p4 = grad4(j1.w, ip);
+
+    vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2, p2), dot(p3,p3)));
+    p0 *= norm.x;
+    p1 *= norm.y;
+    p2 *= norm.z;
+    p3 *= norm.w;
+    p4 *= taylorInvSqrt(dot(p4,p4));
+
+    vec3 values0 = vec3(dot(p0, x0), dot(p1, x1), dot(p2, x2)); //value of contributions from each corner at point
+    vec2 values1 = vec2(dot(p3, x3), dot(p4, x4));
+
+    vec3 m0 = max(0.5 - vec3(dot(x0,x0), dot(x1,x1), dot(x2,x2)), 0.0); //(0.5 - x^2) where x is the distance
+    vec2 m1 = max(0.5 - vec2(dot(x3,x3), dot(x4,x4)), 0.0);
+
+    vec3 temp0 = -6.0 * m0 * m0 * values0;
+    vec2 temp1 = -6.0 * m1 * m1 * values1;
+
+    vec3 mmm0 = m0 * m0 * m0;
+    vec2 mmm1 = m1 * m1 * m1;
+
+    float dx = temp0[0] * x0.x + temp0[1] * x1.x + temp0[2] * x2.x + temp1[0] * x3.x + temp1[1] * x4.x + mmm0[0] * p0.x + mmm0[1] * p1.x + mmm0[2] * p2.x + mmm1[0] * p3.x + mmm1[1] * p4.x;
+    float dy = temp0[0] * x0.y + temp0[1] * x1.y + temp0[2] * x2.y + temp1[0] * x3.y + temp1[1] * x4.y + mmm0[0] * p0.y + mmm0[1] * p1.y + mmm0[2] * p2.y + mmm1[0] * p3.y + mmm1[1] * p4.y;
+    float dz = temp0[0] * x0.z + temp0[1] * x1.z + temp0[2] * x2.z + temp1[0] * x3.z + temp1[1] * x4.z + mmm0[0] * p0.z + mmm0[1] * p1.z + mmm0[2] * p2.z + mmm1[0] * p3.z + mmm1[1] * p4.z;
+    float dw = temp0[0] * x0.w + temp0[1] * x1.w + temp0[2] * x2.w + temp1[0] * x3.w + temp1[1] * x4.w + mmm0[0] * p0.w + mmm0[1] * p1.w + mmm0[2] * p2.w + mmm1[0] * p3.w + mmm1[1] * p4.w;
+
+    return vec4(dx, dy, dz, dw) * 49.0;
+}
+
+vec3 curl( in vec3 p, in float noiseTime, in float persistence ) {
+
+    vec4 xNoisePotentialDerivatives = vec4(0.0);
+    vec4 yNoisePotentialDerivatives = vec4(0.0);
+    vec4 zNoisePotentialDerivatives = vec4(0.0);
+
+    for (int i = 0; i < 3; ++i) {
+
+        float twoPowI = pow(2.0, float(i));
+        float scale = 0.5 * twoPowI * pow(persistence, float(i));
+
+        xNoisePotentialDerivatives += simplexNoiseDerivatives(vec4(p * twoPowI, noiseTime)) * scale;
+        yNoisePotentialDerivatives += simplexNoiseDerivatives(vec4((p + vec3(123.4, 129845.6, -1239.1)) * twoPowI, noiseTime)) * scale;
+        zNoisePotentialDerivatives += simplexNoiseDerivatives(vec4((p + vec3(-9519.0, 9051.0, -123.0)) * twoPowI, noiseTime)) * scale;
+    }
+
+    return vec3(
+        zNoisePotentialDerivatives[1] - yNoisePotentialDerivatives[2],
+        xNoisePotentialDerivatives[2] - zNoisePotentialDerivatives[0],
+        yNoisePotentialDerivatives[0] - xNoisePotentialDerivatives[1]
+    );
+
+}
+
+`;
+const SIM_SIZE=512;
+const SIM_CURSOR=PARTICLE_VERTEX.slice(PARTICLE_VERTEX.indexOf('vec2 turn90('),PARTICLE_VERTEX.indexOf('varying vec3 vWorld'));
+const SIM_PATH=PARTICLE_VERTEX.slice(PARTICLE_VERTEX.indexOf('vec3 pathAt('),PARTICLE_VERTEX.indexOf('vec3 vortex('));
+const REFERENCE_SIM_FRAGMENT=`
+uniform sampler2D uState,uSeed,uPath;
+uniform float uDelta,uClock,uCurl,uTurb,uTwist,uFilaments,uCirculation,uActive,uProgress,uRadius,uTail;
+uniform vec3 uPointerOrigin,uPointerDir;
+uniform float uPointerAmount,uPointerRadius,uPointerStrength,uCursorDetract,uCursorTime;
+uniform vec4 uCursorLobes[4];
+${REFERENCE_CURL}
+${SIM_CURSOR}
+${SIM_PATH}
+void main(){
+  vec2 uv=gl_FragCoord.xy/512.;
+  vec4 old=texture2D(uState,uv),seed=texture2D(uSeed,uv);
+  float index=floor(gl_FragCoord.x)+floor(gl_FragCoord.y)*512.;
+  if(index>=uActive){gl_FragColor=old;return;}
+  float dt=uDelta;
+  float life=old.w-dt*uCirculation*(.82+.36*seed.w);
+  vec3 position=old.xyz;
+  if(life<=.001){
+    // Continuous emission, no synchronized respawn pulse.
+    position=seed.xyz*(.32+.18*seed.w);
+    float lane=floor(seed.w*3.);
+    float angle=lane*2.17+uClock*.19;
+    position.xy+=vec2(cos(angle),sin(angle))*.12*uFilaments;
+    life=1.;
+  }else{
+    float age=1.-life;
+    // The supplied simulator's genuine analytic curl of three 4D scalar
+    // potentials. Its original lifetime-driven fine-scale turbulence is retained.
+    vec3 velocity=curl(position*max(.06,uCurl*.71)+vec3(6.7,-3.2,9.1),uClock*.68,1.20+age*.35);
+    // Keep its directional field, limiting extreme steps for the showroom's much smaller scale.
+    velocity*=min(1.,7./max(.001,length(velocity)));
+    velocity*=.17+.20*uTurb;
+    velocity+=cross(vec3(.17,-.11,1.),position)*uTwist*.19;
+    position+=velocity*dt*(1.75-life);
+    // Soft envelope, rather than a hard box around the emitter.
+    float excess=max(0.,length(position)-1.35);
+    position-=position*min(.28,excess*excess*dt*.42);
+    // Apply the same live cursor force in world coordinates and integrate it
+    // into particle state: displaced parcels retain their motion after the pointer leaves.
+    if(uPointerAmount>.002){
+      float lag=pow(clamp(age,0.,1.),2.45), t=uProgress-lag*uTail;
+      vec3 center=pathAt(t);
+      vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
+      vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
+      vec3 up=normalize(cross(tangent,side));
+      float scale=max(.001,uRadius*(.60+lag*1.50));
+      vec3 world=center+(side*position.x+up*position.y+tangent*position.z*.87)*scale;
+      vec3 change=distortCursor(world,seed.w,0.)-world;
+      vec3 local=vec3(dot(change,side),dot(change,up),dot(change,tangent)/.87)/scale;
+      position+=local*dt*2.2;
+    }
+    position*=min(1.,3.6/max(.001,length(position)));
+  }
+  gl_FragColor=vec4(position,clamp(life,0.,1.));
+}
+`;
+function createReferenceSimulation(sphere,seeds,shared){
+  const initial=new Float32Array(SIM_SIZE*SIM_SIZE*4),staticSeed=new Float32Array(initial.length);
+  for(let i=0;i<sphere.length/3;i++){
+    const age=seeds[i*4],scale=.32+age*.83;
+    for(let k=0;k<3;k++){
+      staticSeed[i*4+k]=sphere[i*3+k];
+      initial[i*4+k]=sphere[i*3+k]*scale;
+    }
+    staticSeed[i*4+3]=seeds[i*4+3];
+    initial[i*4+3]=1-age;
+  }
+  const init=particleDataTexture(initial,SIM_SIZE,SIM_SIZE);
+  const seed=particleDataTexture(staticSeed,SIM_SIZE,SIM_SIZE);
+  // A valid initial texture also serves as the unused sampler in fallback mode.
+  shared.uSimState.value=init;
+  let a=null,b=null;
+  const previous=renderer.getRenderTarget();
+  try{
+    const gl=renderer.getContext();
+    if(renderer.capabilities.isWebGL2){
+      if(!gl.getExtension('EXT_color_buffer_float'))throw Error('float framebuffer unavailable');
+    }else if(!gl.getExtension('OES_texture_float')||!gl.getExtension('WEBGL_color_buffer_float')){
+      throw Error('float framebuffer unavailable');
+    }
+    const opts={format:THREE.RGBAFormat,type:THREE.FloatType,depthBuffer:false,stencilBuffer:false,
+      minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,generateMipmaps:false};
+    a=new THREE.WebGLRenderTarget(SIM_SIZE,SIM_SIZE,opts);b=new THREE.WebGLRenderTarget(SIM_SIZE,SIM_SIZE,opts);
+    for(const rt of [a,b]){
+      renderer.setRenderTarget(rt);
+      if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('incomplete float framebuffer');
+    }
+    const U=value=>({value});
+    const uniforms={
+      uState:U(init),uSeed:U(seed),uDelta:U(0),uClock:U(0),uCirculation:U(EFFECT.circulation),uActive:U(EFFECT.count),
+      uPath:shared.uPath,uCurl:shared.uCurl,uTurb:shared.uTurb,uTwist:shared.uTwist,uFilaments:shared.uFilaments,
+      uProgress:shared.uProgress,uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
+      uPointerDir:shared.uPointerDir,uPointerAmount:shared.uPointerAmount,uPointerRadius:shared.uPointerRadius,
+      uPointerStrength:shared.uPointerStrength,uCursorDetract:shared.uCursorDetract,uCursorTime:shared.uCursorTime,uCursorLobes:shared.uCursorLobes
+    };
+    const material=new THREE.ShaderMaterial({uniforms,vertexShader:`void main(){gl_Position=vec4(position.xy,0.,1.);}`,
+      fragmentShader:REFERENCE_SIM_FRAGMENT,depthWrite:false,depthTest:false,toneMapped:false});
+    const simScene=new THREE.Scene(),camera=new THREE.Camera(),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
+    quad.frustumCulled=false;simScene.add(quad);
+    return {a,b,init,seed,uniforms,scene:simScene,camera,hasFrame:false,clock:0};
+  }catch(error){
+    if(a)a.dispose();if(b)b.dispose();seed.dispose();
+    console.warn('Reference curl GPU simulation unavailable; using procedural flow.',error);
+    EFFECT.referenceFlow=false;
+    return null;
+  }finally{renderer.setRenderTarget(previous);}
+}
+function stepReferenceSimulation(dt){
+  const sim=effect.sim,u=effect.shared;
+  if(!sim||!EFFECT.referenceFlow){u.uUseSimulation.value=0;return;}
+  u.uUseSimulation.value=1;
+  if(!EFFECT.idle||EFFECT.speed<=0){
+    u.uSimState.value=sim.hasFrame?sim.a.texture:sim.init;return;
+  }
+  const step=Math.min(.045,dt)*EFFECT.speed;
+  sim.clock+=step;
+  sim.uniforms.uDelta.value=step;
+  sim.uniforms.uClock.value=sim.clock;
+  sim.uniforms.uCirculation.value=EFFECT.circulation;
+  sim.uniforms.uActive.value=EFFECT.count;
+  sim.uniforms.uState.value=sim.hasFrame?sim.a.texture:sim.init;
+  const previous=renderer.getRenderTarget();
+  try{
+    renderer.setRenderTarget(sim.b);
+    renderer.render(sim.scene,sim.camera);
+  }finally{renderer.setRenderTarget(previous);}
+  [sim.a,sim.b]=[sim.b,sim.a];
+  sim.hasFrame=true;
+  u.uSimState.value=sim.a.texture;
+}
 const PARTICLE_FRAGMENT = `
 #include <common>
 #include <packing>
@@ -683,7 +990,8 @@ function createEffect(){
   g.setDrawRange(0,EFFECT.count);
   const U=x=>({value:x});
   const shared={
-    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uTime:U(0),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
+    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uTime:U(0),uFlowClock:U(0),
+    uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
     uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
     uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),
     uPointerOrigin:U(v3()),uPointerDir:U(v3(0,0,-1)),uPointerAmount:U(0),uPointerRadius:U(0),uPointerStrength:U(EFFECT.cursorPull),
@@ -715,7 +1023,8 @@ function createEffect(){
       gl_FragColor=vec4(.035,.04,.045,a*.95);
     }`}));
   title.renderOrder=4;title.frustumCulled=false;scene.add(title);
-  effect={pathData,pathTex,glyphs,points,g,shared,lit,depth,title,titleUniforms,paletteTex};
+  effect={pathData,pathTex,glyphs,points,g,shared,lit,depth,title,titleUniforms,paletteTex,sim:null};
+  effect.sim=createReferenceSimulation(sphere,seeds,shared);
   rebuildParticleSpline();
 }
 function setLightUniforms(){
@@ -730,14 +1039,18 @@ function setLightUniforms(){
   if(keyLight.shadow.map){u.uShadowMap.value=keyLight.shadow.map.texture;u.uShadowReady.value=renderer.shadowMap.enabled?1:0;}
 }
 function pointsShadowEnabled(){return !!(effect&&effect.points.castShadow&&renderer.shadowMap.enabled);}
-let eddyTime=0;
+let eddyTime=0, flowClock=0;
 function updateEffect(p,dt){
   if(!effect)return;
   const i=Math.min(carsData.length-1,Math.floor(p*carsData.length)),phase=p*carsData.length-i;
   const u=effect.shared;
-  if(EFFECT.idle)eddyTime+=dt*EFFECT.speed;
+  if(EFFECT.idle){
+    eddyTime+=dt*EFFECT.speed;
+    flowClock+=dt*EFFECT.speed*EFFECT.circulation;
+  }
   const title=titlePose(camera.position,currentLookTarget,camera.aspect);
-  u.uProgress.value=p;u.uTime.value=eddyTime;u.uRadius.value=EFFECT.radius;u.uCurl.value=EFFECT.curlScale;
+  u.uProgress.value=p;u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
+  u.uFilaments.value=EFFECT.filaments;u.uTwist.value=EFFECT.twist;u.uRadius.value=EFFECT.radius;u.uCurl.value=EFFECT.curlScale;
   u.uTurb.value=EFFECT.turbulence;u.uTail.value=EFFECT.tail;u.uSize.value=EFFECT.size;u.uAttract.value=EFFECT.attraction;
   const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1);
   u.uForm.value=write.influence;u.uWrite.value=write.x;u.uCar.value=i;
@@ -753,6 +1066,7 @@ function updateEffect(p,dt){
   effect.title.visible=phase>=WRITE.start&&write.opacity>.001;
   effect.lit.uAutoColor.value=EFFECT.autoColor?1:0;
   updatePointerField(dt,u);
+  stepReferenceSimulation(dt);
   setLightUniforms();
 }
 function installParticleControls(){
@@ -762,6 +1076,7 @@ function installParticleControls(){
   <div id="p-sliders"></div>
   <label>Match vehicle paint <input type="checkbox" id="p-auto-color" checked></label>
   <label>Manual ink color <input type="color" id="p-color" value="${EFFECT.color}"></label>
+  <label>Reference curl simulation <input type="checkbox" id="p-reference-flow" checked></label>
   <label>Cursor turbulence <input type="checkbox" id="p-cursor-field" checked></label>
   <label>Cast shadows <input type="checkbox" id="p-shadow" checked></label>
   <label>Idle turbulence <input type="checkbox" id="p-idle" checked></label>
@@ -770,10 +1085,14 @@ function installParticleControls(){
   const $=s=>document.getElementById(s);
   $('p-toggle').onclick=()=>{$('p-panel').hidden=!$('p-panel').hidden;};
   $('p-count').value=EFFECT.count;$('p-count').onchange=e=>{EFFECT.count=+e.target.value;effect.g.setDrawRange(0,EFFECT.count);};
-  const sliders=[['radius','Radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',.004,.040,.001],['speed','Flow speed',0,2,.01],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01]];
+  const sliders=[['radius','Radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',.004,.040,.001],['speed','Flow speed',0,2,.01],['circulation','Circulation',0,2.5,.05],
+    ['filaments','Filament splitting',0,2.5,.05],['twist','Vortex twist',0,2.5,.05],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01]];
   for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(2);};$('p-sliders').append(l);}
   $('p-auto-color').onchange=e=>{EFFECT.autoColor=e.target.checked;};
   $('p-color').oninput=e=>{EFFECT.color=e.target.value;effect.lit.uBase.value.set(EFFECT.color).convertSRGBToLinear();EFFECT.autoColor=false;$('p-auto-color').checked=false;};
+  $('p-reference-flow').checked=EFFECT.referenceFlow;
+  $('p-reference-flow').disabled=!effect.sim;
+  $('p-reference-flow').onchange=e=>EFFECT.referenceFlow=e.target.checked&&!!effect.sim;
   $('p-cursor-field').onchange=e=>EFFECT.cursorField=e.target.checked;
   $('p-shadow').onchange=e=>effect.points.castShadow=e.target.checked;
   $('p-idle').onchange=e=>EFFECT.idle=e.target.checked;
