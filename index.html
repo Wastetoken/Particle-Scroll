@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>S H O W R O O M // 08 — Particle Edition</title>
+
+  <link href="https://api.fontshare.com/v2/css?f[]=clash-display@200,400,600,700&f[]=general-sans@300,400,500&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            display: ['Clash Display', 'sans-serif'],
+            body: ['General Sans', 'sans-serif'],
+          },
+          colors: {
+            'swiss-white': '#ECECEC',
+            'swiss-black': '#111111',
+            'swiss-red': '#FF2A2A',
+          }
+        }
+      }
+    }
+  </script>
+
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <style>
+    body {
+      margin: 0;
+      background: #ECECEC;
+      overflow-x: hidden;
+    }
+
+    #webgl-container {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    #text-container {
+      position: fixed;
+      bottom: 10vh;
+      left: 5vw;
+      z-index: 25;
+      pointer-events: none;
+      width: 90vw;
+      height: 200px;
+    }
+
+    #ui-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      mix-blend-mode: difference;
+      color: #ECECEC;
+    }
+
+    #loader {
+      position: fixed;
+      inset: 0;
+      background: #111;
+      color: #ECECEC;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 9999;
+    }
+
+    .loader-bar-bg {
+      width: 300px;
+      height: 2px;
+      background: #333;
+      margin-top: 20px;
+    }
+
+    .loader-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: #ECECEC;
+    }
+
+    .car-info {
+      position: absolute;
+      bottom: 10vh;
+      left: 5vw;
+      opacity: 0;
+      transform: translateY(20px);
+      transition: all .6s cubic-bezier(.16, 1, .3, 1);
+    }
+
+    .car-info.active {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .progress-container {
+      position: fixed;
+      right: 40px;
+      top: 50%;
+      transform: translateY(-50%);
+      height: 30vh;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .progress-bar {
+      width: 100%;
+      height: 0%;
+      background: #fff;
+    }
+
+    #particle-controls{position:fixed;top:20px;right:22px;z-index:40;width:235px;font:11px monospace;color:#f3f3f3;pointer-events:auto}
+    #p-toggle{display:block;margin-left:auto;background:#212326e8;color:#fff;border:1px solid #ffffff35;padding:10px 14px;cursor:pointer;font:11px monospace;letter-spacing:.06em}
+    #p-panel{background:#212326ee;border:1px solid #fff3;padding:12px;margin-top:5px;backdrop-filter:blur(9px);max-height:75vh;overflow:auto}
+    #p-panel[hidden]{display:none}#p-panel label{display:flex;align-items:center;justify-content:space-between;gap:7px;margin:10px 0;white-space:nowrap}
+    #p-panel input[type=range]{width:82px;accent-color:#d6dce2}#p-panel output{width:29px;text-align:right}
+    #p-panel select{background:#333;color:#fff;font:11px monospace;border:none}
+    #asset-notice{position:fixed;top:15px;left:15px;max-width:60%;padding:8px;background:#fff9;color:#222;font:11px monospace;z-index:30}
+    @media(max-width:700px){#particle-controls{right:12px;top:12px;width:218px}.car-info{bottom:6vh}.progress-container{right:12px}}
+
+  </style>
+</head>
+
+<body class="font-body">
+
+  <div id="loader">
+    <h1 class="font-display text-6xl uppercase tracking-tighter">Loading Collection</h1>
+    <div class="loader-bar-bg">
+      <div class="loader-bar-fill" id="loader-fill"></div>
+    </div>
+    <div class="font-mono text-xs mt-4 opacity-50">CALIBRATING MODEL SCALE...</div>
+  </div>
+
+  <div id="webgl-container"></div>
+
+  <div id="ui-layer">
+    <div id="info-container" class="car-info">
+      <div class="flex items-start gap-4 mt-4">
+        <div id="car-index" class="font-mono text-sm border border-white/30 px-2 py-1">01 / 08</div>
+        <p id="car-desc" class="font-body text-sm max-w-sm opacity-80 uppercase">Initializing vehicle data</p>
+      </div>
+    </div>
+    <div class="progress-container">
+      <div class="progress-bar" id="page-progress"></div>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/RGBELoader.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/ScrollTrigger.min.js"></script>
+
+  <script>
+    const config = {
+      spacing: 60,
+      targetSize: 8
+    };
+    const carsData = [{
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/nissan_s15_drift_free.glb',
+        name: 'NISSAN SILVIA S15',
+        fallbackPaint: '#e5e4e2',
+        desc: 'Spec-R drift build'
+      },
+      {
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/Sil80.glb',
+        name: 'NISSAN SILEIGHTY',
+        fallbackPaint: '#a4ddd5',
+        desc: 'Street legend'
+      },
+      {
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/Rx-7FD1.glb',
+        name: 'MAZDA RX-7 FD',
+        fallbackPaint: '#23252a',
+        desc: 'Rotary icon'
+      },
+      {
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/RX-7FD2.glb',
+        name: 'MAZDA RX-7 FD TRACK',
+        fallbackPaint: '#274ab6',
+        desc: 'Track aero'
+      },
+      {
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/Mustang.glb',
+        name: 'FORD MUSTANG',
+        fallbackPaint: '#d7c28b',
+        desc: 'American muscle'
+      },
+      {
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/280z.glb',
+        name: 'DATSUN 280Z',
+        fallbackPaint: '#b2b2b2',
+        desc: 'Vintage Z'
+      },
+      {
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/180xsWidebody.glb',
+        name: 'NISSAN 180SX WIDEBODY',
+        fallbackPaint: '#b2b2b2',
+        desc: 'Rocket Bunny'
+      },
+      {
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/180sx.glb',
+        name: 'NISSAN 180SX',
+        fallbackPaint: '#b2b2b2',
+        desc: 'Drift platform'
+      }
+    ];
+// One GPU particle body, shared by the visible and directional shadow passes.
+// The path is time-parameterized by the showroom sequence, not by curve length.
+const EFFECT = {
+  count: innerWidth < 700 ? 80000 : 180000, radius: .35, turbulence: 2.3,
+  curlScale: .70, tail: .019, speed: .57, size: 1.12, attraction: 1,
+  shadowStrength: 1, exposure: 1.36, color: '#ffffff', idle: true,
+  autoColor:true, repulse:true, repulseRadius:112, repulseStrength:1.15, repulseRecovery:.20
+};
+let effect, keyLight, fillLight, rimLight, topLight, ambientLight, poseAt, particleSpline, displayedProgress = 0;
+const sat = x => Math.max(0, Math.min(1,x));
+const ease = x => { x=sat(x); return x*x*(3-2*x); };
+const band = (x,a,b,c,d) => ease((x-a)/(b-a))*(1-ease((x-c)/(d-c)));
+const v3 = (x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const texturePaintCache=new WeakMap(), paintColors=[];
+const bodyWords=/(paint|bodywork|car.?body|\bbody\b|chassis|exterior|fender|hood|bonnet|bumper|door|trunk|boot|quarter|roof|panel|shell|karosserie)/i;
+const excludedWords=/(glass|window|windscreen|windshield|tire|tyre|wheel|rim|brake|rubber|interior|seat|steering|dashboard|engine|motor|exhaust|headlight|taillight|tail.?light|caliper|grill|grille|carbon|license|plate|badge|logo|emblem|suspension|chrome|mirror|lamp|light.?lens|trim)/i;
+function readPaintTexture(texture){
+  if(!texture||!texture.image)return null;
+  if(texturePaintCache.has(texture))return texturePaintCache.get(texture);
+  let pixels=null;
+  try{
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=96;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(texture.image,0,0,96,96);
+    pixels=ctx.getImageData(0,0,96,96).data;
+  }catch(err){/* Compressed/unreadable maps use the material base factor. */}
+  texturePaintCache.set(texture,pixels);
+  if(texture.matrixAutoUpdate)texture.updateMatrix();
+  return pixels;
+}
+function extractCarPaint(model,fallback){
+  const box=new THREE.Box3().setFromObject(model),size=box.getSize(v3()),mid=box.getCenter(v3());
+  if(box.isEmpty())return new THREE.Color(fallback).convertSRGBToLinear();
+  model.updateMatrixWorld(true);
+  const a=v3(),b=v3(),c=v3(),ab=v3(),ac=v3(),center=v3(),uv=new THREE.Vector2();
+  const bins=new Map(), explicitBins=new Map();let totalArea=0,explicitArea=0;
+  function record(target,col,w){
+    const display=col.clone().convertLinearToSRGB();
+    const key=[display.r,display.g,display.b].map(v=>Math.min(7,Math.max(0,Math.floor(v*8)))).join(':');
+    let bin=target.get(key);if(!bin){bin={sum:new THREE.Color(0,0,0),w:0};target.set(key,bin);}
+    bin.sum.r+=col.r*w;bin.sum.g+=col.g*w;bin.sum.b+=col.b*w;bin.w+=w;
+  }
+  model.traverse(mesh=>{
+    if(!mesh.isMesh||!mesh.visible||!mesh.geometry)return;
+    const geo=mesh.geometry,position=geo.getAttribute('position'),texcoord=geo.getAttribute('uv');
+    if(!position)return;
+    const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+    const groups=geo.groups.length?geo.groups:[{start:0,count:geo.index?geo.index.count:position.count,materialIndex:0}];
+    const index=geo.index;
+    for(const group of groups){
+      const material=materials[group.materialIndex]||materials[0];
+      if(!material||!material.color||material.opacity<.85||material.transparent)continue;
+      const n=(mesh.name||'')+' '+(material.name||'');
+      if(excludedWords.test(n))continue;
+      const explicit=bodyWords.test(n);
+      const count=Math.min(group.count,(index?index.count:position.count)-group.start);
+      const stride=Math.max(1,Math.floor(count/3/190)),map=material.map,pixels=readPaintTexture(map);
+      for(let k=0;k+2<count;k+=3*stride){
+        const base=group.start+k,ia=index?index.getX(base):base,ib=index?index.getX(base+1):base+1,ic=index?index.getX(base+2):base+2;
+        a.fromBufferAttribute(position,ia).applyMatrix4(mesh.matrixWorld);
+        b.fromBufferAttribute(position,ib).applyMatrix4(mesh.matrixWorld);
+        c.fromBufferAttribute(position,ic).applyMatrix4(mesh.matrixWorld);
+        ab.subVectors(b,a);ac.subVectors(c,a);const area=ab.cross(ac).length()*.5*stride;
+        if(area<.000001)continue;
+        center.copy(a).add(b).add(c).multiplyScalar(1/3);
+        const y=(center.y-box.min.y)/Math.max(size.y,.001);
+        const outer=Math.max(Math.abs(center.x-mid.x)/Math.max(size.x*.5,.001),Math.abs(center.z-mid.z)/Math.max(size.z*.5,.001));
+        // Ignore undersides, cabin, brake/wheel internals unless explicitly named as painted bodywork.
+        if(y<.14||(!explicit&&outer<.48&&y<.70))continue;
+        let color=material.color.clone();
+        if(pixels&&texcoord){
+          uv.set((texcoord.getX(ia)+texcoord.getX(ib)+texcoord.getX(ic))/3,(texcoord.getY(ia)+texcoord.getY(ib)+texcoord.getY(ic))/3);
+          map.transformUv(uv);
+          const x=Math.max(0,Math.min(95,Math.floor(uv.x*96))),yy=Math.max(0,Math.min(95,Math.floor(uv.y*96))),off=(yy*96+x)*4;
+          if(pixels[off+3]<190)continue;
+          const texColor=new THREE.Color(pixels[off]/255,pixels[off+1]/255,pixels[off+2]/255);
+          if(map.encoding===THREE.sRGBEncoding)texColor.convertSRGBToLinear();
+          color.multiply(texColor);
+        }
+        if(!Number.isFinite(color.r+color.g+color.b))continue;
+        const weight=area*(.55+.45*Math.min(1,outer))*(.7+.3*y);
+        record(bins,color,weight);totalArea+=weight;
+        if(explicit){record(explicitBins,color,weight);explicitArea+=weight;}
+      }
+    }
+  });
+  // Strong paint-labelled geometry takes priority over generic surfaces.
+  const source=explicitArea>Math.max(.08,totalArea*.045)?explicitBins:bins;
+  let best=null;for(const candidate of source.values())if(!best||candidate.w>best.w)best=candidate;
+  if(!best||best.w<.01)return new THREE.Color(fallback).convertSRGBToLinear();
+  const result=best.sum.multiplyScalar(1/best.w);
+  // Let black paint retain a small amount of shading detail without changing its hue.
+  if(Math.max(result.r,result.g,result.b)<.008)result.setRGB(.008,.008,.008);
+  return result;
+}
+const pointer={target:new THREE.Vector2(),smooth:new THREE.Vector2(),inside:false,amount:0,initialized:false};
+const pointerRaycaster=new THREE.Raycaster();
+function installPointerRepulsion(){
+  const move=e=>{
+    if(e.pointerType==='touch'||e.target.closest?.('#particle-controls, #loader, button, input, select')){
+      pointer.inside=false;return;
+    }
+    pointer.target.set(e.clientX/Math.max(1,innerWidth)*2-1,1-e.clientY/Math.max(1,innerHeight)*2);
+    if(!pointer.initialized){pointer.smooth.copy(pointer.target);pointer.initialized=true;}
+    pointer.inside=true;
+  };
+  window.addEventListener('pointermove',move,{passive:true});
+  document.documentElement.addEventListener('pointerleave',()=>{pointer.inside=false;});
+  window.addEventListener('pointerout',e=>{if(!e.relatedTarget)pointer.inside=false;});
+  window.addEventListener('blur',()=>{pointer.inside=false;});
+}
+function updatePointerRepulsion(dt,u){
+  const active=EFFECT.repulse&&pointer.inside,fade=active?.065:Math.max(.025,EFFECT.repulseRecovery);
+  pointer.amount+=(Number(active)-pointer.amount)*(1-Math.exp(-dt/fade));
+  if(pointer.amount<.0005&&!active)pointer.amount=0;
+  const damping=1-Math.exp(-dt/.040);
+  pointer.smooth.lerp(pointer.target,damping);
+  camera.updateMatrixWorld(true);
+  pointerRaycaster.setFromCamera(pointer.smooth,camera);
+  u.uPointerOrigin.value.copy(pointerRaycaster.ray.origin);
+  u.uPointerDir.value.copy(pointerRaycaster.ray.direction);
+  u.uPointerAmount.value=pointer.amount;
+  // Angular radius means constant screen pixels however far the particles are from the camera.
+  u.uPointerRadius.value=2*EFFECT.repulseRadius*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/Math.max(1,innerHeight);
+  u.uPointerStrength.value=EFFECT.repulseStrength;
+}
+const WRITE = {approach:.035, start:.10, finish:.32, depart:.40, hideStart:.69, hideEnd:.76};
+function writeState(phase, bounds, lastCar=false){
+  const t=ease((phase-WRITE.start)/(WRITE.finish-WRITE.start));
+  const left=bounds.x-.105,right=bounds.y+.105;
+  return {
+    x:THREE.MathUtils.lerp(left,right,t),
+    influence:band(phase,WRITE.approach,WRITE.start,WRITE.finish,WRITE.depart),
+    opacity:lastCar?1:1-ease((phase-WRITE.hideStart)/(WRITE.hideEnd-WRITE.hideStart))
+  };
+}
+const SAMPLE_COUNT=2048, GLYPH_W=256, GLYPH_H=128, GLYPH_COUNT=GLYPH_W*GLYPH_H;
+let seedState=224411;
+function random(){seedState=(Math.imul(seedState,1664525)+1013904223)>>>0;return seedState/4294967296;}
+function particleDataTexture(data,w,h){
+  const t=new THREE.DataTexture(data,w,h,THREE.RGBAFormat,THREE.FloatType);
+  t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;
+}
+function titleLayout(aspect){
+  const mobile=aspect<.85;
+  return {x:mobile?0:-.38,y:mobile?-.65:-.57,halfW:mobile?.88:.52,depth:4.35};
+}
+function cameraBasis(position,look){
+  const forward=look.clone().sub(position).normalize();
+  const right=forward.clone().cross(v3(0,1,0)).normalize();
+  const up=right.clone().cross(forward).normalize();
+  return {forward,right,up};
+}
+function titlePose(position,look,aspect){
+  const layout=titleLayout(aspect), basis=cameraBasis(position,look);
+  const halfH=Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*layout.depth;
+  const c=position.clone().addScaledVector(basis.forward,layout.depth)
+    .addScaledVector(basis.right,layout.x*halfH*aspect).addScaledVector(basis.up,layout.y*halfH);
+  const width=layout.halfW*2*halfH*aspect;
+  // The title surface and every glyph target share the same aspect-correct transform.
+  return {center:c,right:basis.right,up:basis.up,width,height:Math.min(width/4,halfH*.45)};
+}
+function routePoint(p){
+  const i=Math.min(carsData.length-1,Math.floor(p*carsData.length));
+  const phase=p*carsData.length-i, car=loadedCars[i], pose=poseAt(p);
+  const pos=v3(pose.x,pose.y,pose.z),look=v3(pose.lookX,pose.lookY,pose.lookZ);
+  const basis=cameraBasis(pos,look);
+  const center=v3(car.position.x,1.7,car.position.z);
+  const angle=Math.atan2(pos.z-center.z,pos.x-center.x);
+  const dir=i%2===0?1:-1;
+  // A spiral in the orbiting camera's frame: near side -> far side -> near side.
+  const orbitT=sat(phase/.61);
+  const around=angle+dir*(-.95+orbitT*7.05);
+  const rad=4.45+.75*Math.sin(orbitT*6.283+.6);
+  let q=v3(center.x+Math.cos(around)*rad,1.75+1.12*Math.sin(orbitT*3.14159),center.z+Math.sin(around)*rad);
+  if(camera.aspect<.85){
+    const offset=q.clone().sub(center), across=offset.dot(basis.right);
+    q.addScaledVector(basis.right,-across*(1-camera.aspect/.85)*.68);
+  }
+  // Lift over the roof, then dip into the far-side / occluded pass.
+  q.y+=.65*Math.sin(orbitT*6.283);
+  const title=titlePose(pos,look,camera.aspect);
+  const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1);
+  const sweep=title.center.clone().addScaledVector(title.right,write.x*title.width);
+  q.lerp(sweep,write.influence);
+  // During travel, keep the head alongside the dollying camera rather than stranding it at the previous car.
+  if(phase>.73){
+    const bridge=pos.clone().addScaledVector(basis.forward,10.5)
+      .addScaledVector(basis.right,dir*Math.min(2.7,3.7*camera.aspect)*Math.cos((phase-.73)/.27*Math.PI))
+      .addScaledVector(basis.up,.25+Math.sin((phase-.73)/.27*Math.PI)*1.15);
+    q.lerp(bridge,ease((phase-.73)/.14));
+    // Blend into the first orbit position of the next car, continuous at segment boundaries.
+    if(i<carsData.length-1 && phase>.90){
+      const nextP=(i+1)/carsData.length;
+      const next=routePoint(nextP+1e-8);
+      q.lerp(next,ease((phase-.90)/.10));
+    }
+  }
+  return q;
+}
+function rebuildParticleSpline(){
+  if(!effect||!poseAt)return;
+  const knots=[];
+  // Uniform time samples preserve alignment with camera keyframes.
+  for(let i=0;i<=768;i++)knots.push(routePoint(i/768));
+  particleSpline=new THREE.CatmullRomCurve3(knots,false,'centripetal');
+  for(let i=0;i<SAMPLE_COUNT;i++){
+    const p=particleSpline.getPoint(i/(SAMPLE_COUNT-1));
+    p.toArray(effect.pathData,i*4);
+  }
+  effect.pathTex.needsUpdate=true;
+}
+function createGlyphs(){
+  const data=new Float32Array(GLYPH_COUNT*carsData.length*4), list=[], bounds=[];
+  carsData.forEach((car,i)=>{
+    const c=document.createElement('canvas');c.width=1024;c.height=256;
+    const ctx=c.getContext('2d',{willReadFrequently:true});
+    ctx.fillStyle='#fff';ctx.font='900 184px Arial, Helvetica, sans-serif';
+    ctx.textAlign='left';ctx.textBaseline='alphabetic';
+    const metrics=ctx.measureText(car.name);
+    const ascent=metrics.actualBoundingBoxAscent||135,descent=metrics.actualBoundingBoxDescent||4;
+    const baseline=128+(ascent-descent)*.5;
+    ctx.fillText(car.name,12,baseline,994);
+    const image=ctx.getImageData(0,0,c.width,c.height).data,ink=[];
+    for(let y=0;y<c.height;y+=2)for(let x=0;x<c.width;x+=2)
+      if(image[(y*c.width+x)*4+3]>210)ink.push([x/c.width-.5,.5-y/c.height]);
+    let minX=.5,maxX=-.5;
+    for(const point of ink){minX=Math.min(minX,point[0]);maxX=Math.max(maxX,point[0]);}
+    bounds.push(new THREE.Vector2(minX,maxX));
+    for(let k=0;k<GLYPH_COUNT;k++){
+      const a=ink[Math.floor(random()*ink.length)]||[0,0], j=(i*GLYPH_COUNT+k)*4;
+      data[j]=a[0]+(random()-.5)*.002;data[j+1]=a[1]+(random()-.5)*.008;data[j+2]=random()-.5;data[j+3]=1;
+    }
+    const tex=new THREE.CanvasTexture(c);tex.minFilter=THREE.LinearFilter;tex.magFilter=THREE.LinearFilter;
+    list.push(tex);
+  });
+  return {texture:particleDataTexture(data,GLYPH_W,GLYPH_H*carsData.length),list,bounds};
+}
+// Analytic divergence-free field at several scales; coherent rolling vortices instead of unrelated random offsets.
+// All particle positions are a function of progress, particle seed, and optional continuous eddy time.
+const PARTICLE_VERTEX = `
+attribute vec4 aSeed;
+attribute vec3 aSphere;
+attribute float aIndex;
+uniform sampler2D uPath,uGlyph,uPaint;
+uniform float uProgress,uTime,uRadius,uCurl,uTurb,uTail,uSize,uAttract,uForm,uWrite,uCar,uTitleWidth,uTitleHeight,uPxScale,uShadowPass;
+uniform vec3 uTitleCenter,uTitleRight,uTitleUp;
+uniform vec3 uPointerOrigin,uPointerDir;
+uniform float uPointerAmount,uPointerRadius,uPointerStrength,uCarSpacing;
+varying vec3 vPaint;
+vec3 paintAt(float car){
+  float at=clamp(car,0.,7.);
+  float i=floor(at), f=smoothstep(.28,.72,fract(at));
+  vec3 a=texture2D(uPaint,vec2((i+.5)/8.,.5)).rgb;
+  vec3 b=texture2D(uPaint,vec2((min(i+1.,7.)+.5)/8.,.5)).rgb;
+  return mix(a,b,f);
+}
+vec3 repel(vec3 p,float seed){
+  if(uPointerAmount<.001||uPointerStrength<.001)return p;
+  vec3 relative=p-uPointerOrigin;
+  float along=dot(relative,uPointerDir);
+  if(along<=0.)return p;
+  vec3 off=relative-uPointerDir*along;
+  float dist=length(off), radius=max(.001,along*uPointerRadius);
+  if(dist>=radius)return p;
+  vec3 right=normalize(cross(uPointerDir,vec3(0.,1.,0.))+vec3(.00001,0.,0.));
+  vec3 up=cross(right,uPointerDir);
+  vec3 fallback=right*cos(seed*6.283185)+up*sin(seed*6.283185);
+  vec3 radial=dist>.0001?off/dist:fallback;
+  float edge=1.-smoothstep(.22,1.,dist/radius);
+  float push=(radius-dist)*edge*uPointerAmount*uPointerStrength;
+  // Deflect at a tangent as well as outward so the opening has a soft eddy at its rim.
+  vec3 curl=cross(uPointerDir,radial);
+  return p+(radial+curl*.23*sin(seed*6.283185))*push;
+}
+varying vec3 vWorld,vNormal;
+varying float vAlpha,vForm,vSpark;
+vec3 pathAt(float t){
+  float n=clamp(t,0.,1.)*2047.;float j=floor(n);
+  vec3 a=texture2D(uPath,vec2((j+.5)/2048.,.5)).xyz;
+  vec3 b=texture2D(uPath,vec2((min(j+1.,2047.)+.5)/2048.,.5)).xyz;
+  if(t<0.){vec3 q=texture2D(uPath,vec2(1.5/2048.,.5)).xyz;return a+(q-a)*t*2047.;}
+  return mix(a,b,fract(n));
+}
+vec3 vortex(vec3 q){
+  return vec3(cos(q.y+q.z)-sin(q.z-q.y),cos(q.z+q.x)-sin(q.x-q.z),cos(q.x+q.y)-sin(q.y-q.x));
+}
+vec3 field(vec3 q){
+  return vortex(q)*.5+vortex(q*2.13+vec3(1.7,-2.1,.5))*.23+
+    vortex(q*4.17+vec3(-3.,1.,2.))*.09;
+}
+void main(){
+  float lag=pow(aSeed.x,2.45), t=uProgress-lag*uTail;
+  vec3 center=pathAt(t);
+  vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
+  vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
+  vec3 up=normalize(cross(tangent,side));
+  float phase=t*122.+uTime;
+  float rot=phase*.7+lag*6.5;
+  vec2 xy=mat2(cos(rot),-sin(rot),sin(rot),cos(rot))*aSphere.xy;
+  float puff=(.72+.36*sin(phase*1.9+lag*9.));
+  float spread=uRadius*(.58+lag*1.55)*puff;
+  vec3 local=(side*xy.x+up*xy.y+tangent*aSphere.z*.80)*spread;
+  // Repeated field warps stretch the cloud into billowing filaments and coherent lobes.
+  vec3 q=(local/uRadius)*2.3*uCurl+vec3(t*32.,phase*.17,phase*.11);
+  vec3 warp1=field(q);
+  vec3 warp2=field(q+warp1*.92+vec3(.3,1.4,-.2));
+  vec3 warp3=field(q+warp2*1.25+vec3(2.1,-.7,.4));
+  vec3 p=center+local+(warp1*.52+warp2*.38+warp3*.20)*spread*uTurb;
+  float wisps=step(.94,aSeed.w);
+  p+=local*wisps*(.9+lag*1.1);
+  p.y=max(.045,p.y);
+  // Only a fraction peels from the stream to deposit ink; the main cloud never collapses.
+  float eligible=1.-smoothstep(uAttract*.32-.025,uAttract*.32+.025,aSeed.y);
+  float j=mod(aIndex,32768.);
+  vec3 glyph=texture2D(uGlyph,vec2((mod(j,256.)+.5)/256.,(floor(j/256.)+uCar*128.+.5)/(128.*8.))).xyz;
+  float ahead=uWrite-glyph.x;
+  float localWrite=smoothstep(-.12,-.025,ahead)*(1.-smoothstep(.035,.20,ahead));
+  float form=uForm*eligible*localWrite;
+  vec3 goal=uTitleCenter+uTitleRight*glyph.x*uTitleWidth+uTitleUp*glyph.y*uTitleHeight;
+  goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
+  p=mix(p,goal,form);
+  p=repel(p,aSeed.y);
+  p.y=max(.045,p.y);
+  vPaint=mix(paintAt(-center.z/uCarSpacing),paintAt(uCar),form);
+  vWorld=p;
+  vNormal=normalize(mix(normalize(local+warp1*.3+vec3(.0001)),normalize(cross(uTitleRight,uTitleUp)),form));
+  vForm=form;vSpark=pow(aSeed.z,9.);
+  vAlpha=mix(pow(1.-lag,1.35)*(.19+.54*aSeed.w),.82,form)*mix(1.,.44,wisps);
+  float diameter=mix(.014+.036*pow(aSeed.z,2.5),.013+.020*aSeed.z,form)*uSize;
+  vec4 mv=modelViewMatrix*vec4(p,1.);
+  gl_PointSize=clamp(diameter*uPxScale/mix(max(.15,-mv.z),1.,uShadowPass),.65,9.);
+  gl_Position=projectionMatrix*mv;
+}
+`;
+const PARTICLE_FRAGMENT = `
+#include <common>
+#include <packing>
+uniform vec3 uBase,uKeyDir,uFillDir,uRimDir,uTopDir,uCamera;
+uniform float uAutoColor;
+varying vec3 vPaint;
+uniform vec3 uKeyColor,uFillColor,uRimColor,uTopColor,uAmbientColor;
+uniform mat4 uShadowMatrix;
+uniform sampler2D uShadowMap;
+uniform float uShadowReady,uShadowStrength,uExposure;
+uniform vec2 uShadowTexel;
+varying vec3 vWorld,vNormal;
+varying float vAlpha,vForm,vSpark;
+float tap(vec2 uv,float depth){return step(depth-.0015,unpackRGBAToDepth(texture2D(uShadowMap,uv)));}
+float shadow(){
+  if(uShadowReady<.5)return 1.;
+  vec4 s=uShadowMatrix*vec4(vWorld+vNormal*.035,1.);vec3 q=s.xyz/s.w;
+  if(q.x<0.||q.y<0.||q.x>1.||q.y>1.||q.z<0.||q.z>1.)return 1.;
+  float l=tap(q.xy,q.z);
+  l+=tap(q.xy+uShadowTexel*vec2(-1.,0.),q.z)+tap(q.xy+uShadowTexel*vec2(1.,0.),q.z);
+  l+=tap(q.xy+uShadowTexel*vec2(0.,-1.),q.z)+tap(q.xy+uShadowTexel*vec2(0.,1.),q.z);
+  return mix(1.,l*.2,uShadowStrength);
+}
+void main(){
+  vec2 uv=gl_PointCoord*2.-1.;float r2=dot(uv,uv);if(r2>1.)discard;
+  vec3 view=normalize(uCamera-vWorld);vec3 normal=normalize(vNormal*.8+view*.35);
+  float light=shadow();
+  vec3 illum=uAmbientColor+uKeyColor*(.12+.88*max(0.,dot(normal,uKeyDir)))*light;
+  illum+=uFillColor*(.12+.88*max(0.,dot(normal,uFillDir)));
+  illum+=uRimColor*pow(max(0.,dot(normal,uRimDir)),1.5)+uTopColor*max(0.,dot(normal,uTopDir))*.45;
+  float rim=pow(1.-abs(dot(normal,view)),2.);
+  vec3 rgb=mix(uBase,vPaint,uAutoColor)*illum*uExposure+vec3(.12)*rim+vSpark*.12;
+  rgb=mix(rgb,vec3(.07),vForm*.78);
+  float edge=1.-smoothstep(.42,1.,r2);
+  gl_FragColor=vec4(rgb,edge*vAlpha);
+  #include <tonemapping_fragment>
+  #include <encodings_fragment>
+}
+`;
+const PARTICLE_DEPTH_FRAGMENT = `
+#include <common>
+#include <packing>
+varying float vAlpha;
+varying float vForm;
+void main(){
+  vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);
+  if(r>.70||vAlpha<.18||vForm>.85)discard;
+  gl_FragColor=packDepthToRGBA(gl_FragCoord.z);
+}
+`;
+function createEffect(){
+  const pathData=new Float32Array(SAMPLE_COUNT*4),pathTex=particleDataTexture(pathData,SAMPLE_COUNT,1);
+  const glyphs=createGlyphs();
+  const paletteData=new Float32Array(32);
+  for(let k=0;k<carsData.length;k++){
+    const col=paintColors[k]||new THREE.Color(carsData[k].fallbackPaint).convertSRGBToLinear();
+    paletteData.set([col.r,col.g,col.b,1],k*4);
+  }
+  const paletteTex=particleDataTexture(paletteData,8,1);
+  const n=252000, pos=new Float32Array(n*3),seeds=new Float32Array(n*4),sphere=new Float32Array(n*3),indices=new Float32Array(n);
+  for(let i=0;i<n;i++){
+    for(let k=0;k<4;k++)seeds[4*i+k]=random();
+    const z=random()*2-1,a=random()*Math.PI*2,r=Math.pow(random(),.46),h=Math.sqrt(1-z*z)*r;
+    sphere[3*i]=Math.cos(a)*h;sphere[3*i+1]=Math.sin(a)*h;sphere[3*i+2]=z*r;indices[i]=i;
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('aSeed',new THREE.BufferAttribute(seeds,4));
+  g.setAttribute('aSphere',new THREE.BufferAttribute(sphere,3));g.setAttribute('aIndex',new THREE.BufferAttribute(indices,1));
+  g.setDrawRange(0,EFFECT.count);
+  const U=x=>({value:x});
+  const shared={
+    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uTime:U(0),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
+    uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
+    uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),
+    uPointerOrigin:U(v3()),uPointerDir:U(v3(0,0,-1)),uPointerAmount:U(0),uPointerRadius:U(0),uPointerStrength:U(EFFECT.repulseStrength)
+  };
+  const lit={...shared,uBase:U(new THREE.Color(EFFECT.color).convertSRGBToLinear()),uAutoColor:U(1),uKeyDir:U(v3()),uFillDir:U(v3()),uRimDir:U(v3()),uTopDir:U(v3()),
+    uKeyColor:U(v3()),uFillColor:U(v3()),uRimColor:U(v3()),uTopColor:U(v3()),uAmbientColor:U(v3()),
+    uCamera:U(v3()),uShadowMatrix:U(keyLight.shadow.matrix),uShadowMap:U(null),uShadowReady:U(0),
+    uShadowStrength:U(EFFECT.shadowStrength),uExposure:U(EFFECT.exposure),uShadowTexel:U(new THREE.Vector2(1/2048,1/2048))};
+  const material=new THREE.ShaderMaterial({uniforms:lit,vertexShader:PARTICLE_VERTEX,fragmentShader:PARTICLE_FRAGMENT,
+    depthTest:true,depthWrite:false,transparent:true,blending:THREE.NormalBlending});
+  const depth=new THREE.ShaderMaterial({uniforms:{...shared,uPxScale:U(2048/32),uShadowPass:U(1)},vertexShader:PARTICLE_VERTEX,fragmentShader:PARTICLE_DEPTH_FRAGMENT,
+    depthTest:true,depthWrite:true,blending:THREE.NoBlending,toneMapped:false});
+  const points=new THREE.Points(g,material);points.frustumCulled=false;points.castShadow=true;points.receiveShadow=true;points.customDepthMaterial=depth;
+  points.renderOrder=5;scene.add(points);
+  const titleUniforms={uMask:U(glyphs.list[0]),uWrite:shared.uWrite,uOpacity:U(0)};
+  const title=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.ShaderMaterial({uniforms:titleUniforms,transparent:true,depthWrite:false,depthTest:false,
+    vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`varying vec2 vUv;uniform sampler2D uMask;uniform float uWrite,uOpacity;
+    float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+    float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}
+    void main(){
+      float ink=texture2D(uMask,vUv).a;
+      float x=vUv.x-.5;
+      float n=(noise(vUv*vec2(128.,32.))-.5)*.036;
+      // Deposit the title only in the wake of the cloud's actual head coordinate.
+      float a=ink*smoothstep(.012,.065,uWrite-x+n)*uOpacity;
+      gl_FragColor=vec4(.035,.04,.045,a*.95);
+    }`}));
+  title.renderOrder=4;title.frustumCulled=false;scene.add(title);
+  effect={pathData,pathTex,glyphs,points,g,shared,lit,depth,title,titleUniforms,paletteTex};
+  rebuildParticleSpline();
+}
+function setLightUniforms(){
+  const u=effect.lit;
+  const lights=[[keyLight,'Key'],[fillLight,'Fill'],[rimLight,'Rim'],[topLight,'Top']];
+  for(const [light,name] of lights){
+    u['u'+name+'Dir'].value.copy(light.position).sub(light.target.position).normalize();
+    u['u'+name+'Color'].value.set(light.color.r,light.color.g,light.color.b).multiplyScalar(light.intensity);
+  }
+  u.uAmbientColor.value.set(ambientLight.color.r,ambientLight.color.g,ambientLight.color.b).multiplyScalar(ambientLight.intensity+.12);
+  u.uCamera.value.copy(camera.position);
+  if(keyLight.shadow.map){u.uShadowMap.value=keyLight.shadow.map.texture;u.uShadowReady.value=renderer.shadowMap.enabled?1:0;}
+}
+function pointsShadowEnabled(){return !!(effect&&effect.points.castShadow&&renderer.shadowMap.enabled);}
+let eddyTime=0;
+function updateEffect(p,dt){
+  if(!effect)return;
+  const i=Math.min(carsData.length-1,Math.floor(p*carsData.length)),phase=p*carsData.length-i;
+  const u=effect.shared;
+  if(EFFECT.idle)eddyTime+=dt*EFFECT.speed;
+  const title=titlePose(camera.position,currentLookTarget,camera.aspect);
+  u.uProgress.value=p;u.uTime.value=eddyTime;u.uRadius.value=EFFECT.radius;u.uCurl.value=EFFECT.curlScale;
+  u.uTurb.value=EFFECT.turbulence;u.uTail.value=EFFECT.tail;u.uSize.value=EFFECT.size;u.uAttract.value=EFFECT.attraction;
+  const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1);
+  u.uForm.value=write.influence;u.uWrite.value=write.x;u.uCar.value=i;
+  u.uTitleWidth.value=title.width;u.uTitleHeight.value=title.height;u.uTitleCenter.value.copy(title.center);
+  u.uTitleRight.value.copy(title.right);u.uTitleUp.value.copy(title.up);
+  u.uPxScale.value=innerHeight*renderer.getPixelRatio()/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)));
+  effect.depth.uniforms.uPxScale.value=keyLight.shadow.mapSize.x/(keyLight.shadow.camera.right-keyLight.shadow.camera.left);
+  effect.lit.uExposure.value=EFFECT.exposure;effect.lit.uShadowStrength.value=EFFECT.shadowStrength;
+  effect.title.position.copy(title.center);effect.title.quaternion.copy(camera.quaternion);
+  effect.title.scale.set(title.width,title.height,1);
+  effect.titleUniforms.uMask.value=effect.glyphs.list[i];
+  effect.titleUniforms.uOpacity.value=write.opacity;
+  effect.title.visible=phase>=WRITE.start&&write.opacity>.001;
+  effect.lit.uAutoColor.value=EFFECT.autoColor?1:0;
+  updatePointerRepulsion(dt,u);
+  setLightUniforms();
+}
+function installParticleControls(){
+  const panel=document.createElement('div');panel.id='particle-controls';panel.innerHTML=`
+  <button id="p-toggle">PARTICLES ▾</button><div id="p-panel" hidden>
+  <label>Count <select id="p-count"><option value="40000">40k</option><option value="80000">80k</option><option value="128000">128k</option><option value="180000">180k</option><option value="252000">252k</option></select></label>
+  <div id="p-sliders"></div>
+  <label>Match vehicle paint <input type="checkbox" id="p-auto-color" checked></label>
+  <label>Manual ink color <input type="color" id="p-color" value="${EFFECT.color}"></label>
+  <label>Cursor repulsion <input type="checkbox" id="p-repulse" checked></label>
+  <label>Cast shadows <input type="checkbox" id="p-shadow" checked></label>
+  <label>Idle turbulence <input type="checkbox" id="p-idle" checked></label>
+  </div>`;
+  document.body.append(panel);
+  const $=s=>document.getElementById(s);
+  $('p-toggle').onclick=()=>{$('p-panel').hidden=!$('p-panel').hidden;};
+  $('p-count').value=EFFECT.count;$('p-count').onchange=e=>{EFFECT.count=+e.target.value;effect.g.setDrawRange(0,EFFECT.count);};
+  const sliders=[['radius','Radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',.004,.040,.001],['speed','Flow speed',0,2,.01],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['repulseRadius','Cursor radius (px)',24,260,1],['repulseStrength','Repulsion strength',0,2.5,.05],['repulseRecovery','Recovery (s)',.03,.80,.01]];
+  for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(2);};$('p-sliders').append(l);}
+  $('p-auto-color').onchange=e=>{EFFECT.autoColor=e.target.checked;};
+  $('p-color').oninput=e=>{EFFECT.color=e.target.value;effect.lit.uBase.value.set(EFFECT.color).convertSRGBToLinear();EFFECT.autoColor=false;$('p-auto-color').checked=false;};
+  $('p-repulse').onchange=e=>EFFECT.repulse=e.target.checked;
+  $('p-shadow').onchange=e=>effect.points.castShadow=e.target.checked;
+  $('p-idle').onchange=e=>EFFECT.idle=e.target.checked;
+}
+
+    // Main scene
+    let scene, camera, renderer, loadedCars = [];
+    let lookTarget = new THREE.Vector3(0, 1.5, 0);
+    let currentLookTarget = new THREE.Vector3(0, 1.5, 0);
+    let scrollProgress = 0;
+
+    function init() {
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xf6f6f6);
+      scene.fog = new THREE.FogExp2(0xf6f6f6, 0.006);
+      camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1000);
+      camera.position.set(12 * 0.7, 2.5, 12 * 0.7);
+      renderer = new THREE.WebGLRenderer({
+        antialias: true
+      });
+      renderer.setSize(innerWidth, innerHeight);
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.1;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      document.getElementById('webgl-container').appendChild(renderer.domElement);
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      new THREE.RGBELoader().load('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_08_1k.hdr', hdr => {
+        const envMap = pmrem.fromEquirectangular(hdr).texture;
+        scene.environment = envMap;
+        hdr.dispose();
+        pmrem.dispose();
+      }, undefined, error=>{console.warn("Studio HDR unavailable",error);pmrem.dispose();});
+      ambientLight = new THREE.AmbientLight(0xffffff, 0.18); scene.add(ambientLight);
+      const key = new THREE.DirectionalLight(0xffffff, 1.4);
+      key.position.set(12, 18, 10);
+      key.castShadow = true;
+      key.shadow.mapSize.set(2048, 2048);
+      key.shadow.radius = 4;
+      keyLight=key; scene.add(key); scene.add(key.target);
+      Object.assign(key.shadow.camera,{left:-16,right:16,top:16,bottom:-16,near:1,far:65});
+      key.shadow.camera.updateProjectionMatrix(); key.shadow.bias=-0.00025; key.shadow.normalBias=.025;
+      const fill = new THREE.DirectionalLight(0xffffff, 0.4);
+      fill.position.set(-10, 8, 5);
+      fillLight=fill; scene.add(fill); scene.add(fill.target);
+      const rim = new THREE.DirectionalLight(0xffffff, 0.8);
+      rim.position.set(-15, 12, -12);
+      rimLight=rim; scene.add(rim); scene.add(rim.target);
+      const top = new THREE.DirectionalLight(0xffffff, 0.6);
+      top.position.set(0, 25, 0);
+      topLight=top; scene.add(top); scene.add(top.target);
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(200, 1000),
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: 0.15,
+          metalness: 0
+        })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.z = -250;
+      floor.receiveShadow = true;
+      scene.add(floor);
+      loadCars();
+      window.addEventListener('resize', () => {
+        camera.aspect = innerWidth / innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(innerWidth, innerHeight);
+        rebuildParticleSpline();
+      });
+    }
+
+    function normalizeModel(model) {
+      const box = new THREE.Box3().setFromObject(model);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const maxDim = Math.max(size.x, size.y, size.z);
+      const scale = config.targetSize / Math.max(maxDim, 0.0001);
+      model.scale.setScalar(scale);
+      box.setFromObject(model);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      model.position.sub(center);
+      box.setFromObject(model);
+      model.position.y -= box.min.y;
+    }
+
+    function loadCars() {
+      const loader = new THREE.GLTFLoader();
+      const draco = new THREE.DRACOLoader();
+      draco.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/');
+      loader.setDRACOLoader(draco);
+      let count = 0; const failed = [];
+      function finish(i, model) {
+        const group = new THREE.Group();
+        group.position.z = -i * config.spacing;
+        if(model) {
+          normalizeModel(model);
+          try{paintColors[i]=extractCarPaint(model,carsData[i].fallbackPaint);}catch(err){console.warn("Paint sampling failed for "+carsData[i].name,err);paintColors[i]=new THREE.Color(carsData[i].fallbackPaint).convertSRGBToLinear();}
+          group.add(model);
+        }
+        else failed.push(carsData[i].name);
+        scene.add(group); loadedCars[i]=group; count++;
+        document.getElementById('loader-fill').style.width=(count/carsData.length*100)+'%';
+        if(count===carsData.length) {
+          if(failed.length) { const notice=document.createElement('div');notice.id='asset-notice';notice.textContent='Unavailable models: '+failed.join(', ');document.body.append(notice); }
+          startExperience();
+        }
+      }
+      carsData.forEach((data,i)=>{
+        loader.load(data.url,gltf=>{
+          const model=gltf.scene;
+          model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+          finish(i,model);
+        },undefined,error=>{console.error('Could not load '+data.name,error);finish(i,null);});
+      });
+    }
+
+    function startExperience() {
+      gsap.to('#loader', {
+        y: '-100%',
+        duration: 1.2,
+        ease: 'power4.inOut'
+      });
+      document.body.style.height = `${carsData.length*400}vh`;
+      gsap.registerPlugin(ScrollTrigger);
+      const radius = Math.max(12,Math.min(19,12 / Math.max(.63,camera.aspect)));
+      const baseHeight = 2.5;
+      const keyframes = [];
+      const firstCar = loadedCars[0];
+      keyframes.push({
+        progress: 0,
+        x: firstCar.position.x + radius * 0.7,
+        y: baseHeight,
+        z: firstCar.position.z + radius * 0.7,
+        lookX: firstCar.position.x,
+        lookY: 1.5,
+        lookZ: firstCar.position.z
+      });
+      loadedCars.forEach((car, i) => {
+        const dir = i % 2 === 0 ? 1 : -1;
+        const carZ = car.position.z;
+        const carX = car.position.x;
+        const segmentStart = i / carsData.length;
+        const segmentLen = 1 / carsData.length;
+        const orbitSteps = 6;
+        for (let s = 0; s <= orbitSteps; s++) {
+          const t = s / orbitSteps;
+          const angle = t * Math.PI * 1.5 * dir;
+          const startAngle = dir > 0 ? 0.4 : Math.PI - 0.4;
+          const actualAngle = startAngle + angle;
+          if (i === 0 && s === 0) continue;
+          keyframes.push({
+            progress: segmentStart + t * segmentLen * 0.75,
+            x: carX + Math.cos(actualAngle) * radius,
+            y: baseHeight + Math.sin(t * Math.PI) * 0.6,
+            z: carZ + Math.sin(actualAngle) * radius,
+            lookX: carX,
+            lookY: 1.5,
+            lookZ: carZ
+          });
+        }
+        if (i < loadedCars.length - 1) {
+          const nextCar = loadedCars[i + 1];
+          const nextDir = (i + 1) % 2 === 0 ? 1 : -1;
+          keyframes.push({
+            progress: segmentStart + segmentLen * 0.85,
+            x: carX + nextDir * radius * 0.5,
+            y: baseHeight + 0.8,
+            z: (carZ + nextCar.position.z) / 2,
+            lookX: nextCar.position.x,
+            lookY: 1.5,
+            lookZ: nextCar.position.z
+          });
+        }
+      });
+      keyframes.sort((a, b) => a.progress - b.progress);
+
+      // Centripetal Catmull–Rom through the original camera positions; same orbit timing,
+      // but continuously varying tangents rather than repeated stop/start easing.
+      const cameraCurve = new THREE.CatmullRomCurve3(
+        keyframes.map(k=>v3(k.x,k.y,k.z)),false,'centripetal'
+      );
+      poseAt = function(progress) {
+        progress=sat(progress); let i=0;
+        while(i<keyframes.length-2 && keyframes[i+1].progress<progress)i++;
+        const a=keyframes[i],b=keyframes[i+1],span=b.progress-a.progress;
+        const t=span>0?sat((progress-a.progress)/span):0;
+        const pos=cameraCurve.getPoint((i+t)/(keyframes.length-1));
+        const l=ease(t);
+        return {x:pos.x,y:pos.y,z:pos.z,lookX:THREE.MathUtils.lerp(a.lookX,b.lookX,l),
+          lookY:THREE.MathUtils.lerp(a.lookY,b.lookY,l),
+          lookZ:THREE.MathUtils.lerp(a.lookZ,b.lookZ,l)};
+      };
+      createEffect(); installParticleControls(); installPointerRepulsion();
+      let prior=performance.now();
+      const initial=poseAt(0);camera.position.set(initial.x,initial.y,initial.z);
+      currentLookTarget.set(initial.lookX,initial.lookY,initial.lookZ);camera.lookAt(currentLookTarget);
+      ScrollTrigger.create({
+        trigger: document.body,
+        start: 'top top',
+        end: 'bottom bottom',
+        scrub: 2,
+        onUpdate: self => {
+          scrollProgress = self.progress;
+        }
+      });
+      gsap.ticker.add(() => {
+        const now=performance.now(),dt=Math.min(.05,(now-prior)/1000);prior=now;
+        // A single exponentially damped scroll value keeps camera, spline and text synchronized.
+        displayedProgress += (scrollProgress-displayedProgress)*(1-Math.exp(-dt/.31));
+        if(Math.abs(scrollProgress-displayedProgress)<.000025)displayedProgress=scrollProgress;
+        const pos=poseAt(displayedProgress);
+        camera.position.set(pos.x,pos.y,pos.z);
+        currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
+        // Follow the active exhibit with the original four-light studio rig.
+        const z=currentLookTarget.z,x=currentLookTarget.x;
+        keyLight.target.position.set(x,1,z);keyLight.position.set(x+12,18,z+10);
+        fillLight.target.position.set(x,1,z);fillLight.position.set(x-10,8,z+5);
+        rimLight.target.position.set(x,1,z);rimLight.position.set(x-15,12,z-12);
+        topLight.target.position.set(x,1,z);topLight.position.set(x,25,z);
+        updateEffect(displayedProgress,dt);
+        updateUI(displayedProgress);
+        renderer.render(scene,camera);
+      });
+      window.showroom = {get progress(){return displayedProgress;},get particleSpline(){return particleSpline;},
+        get particleObject(){return effect.points;},get loadedCars(){return loadedCars;},
+        get paintColors(){return paintColors.map(c=>c?.clone().convertLinearToSRGB().getHexString());},
+        seek(p){window.scrollTo(0,sat(p)*(document.documentElement.scrollHeight-innerHeight));}};
+    }
+    let currentTextIndex = -1;
+
+    function updateUI(progress) {
+      const idx = Math.min(carsData.length - 1, Math.floor(progress * carsData.length));
+      const d = carsData[idx];
+      currentTextIndex = idx;
+      document.getElementById('car-desc').innerText = d.desc;
+      document.getElementById('car-index').innerText = `0${idx+1} / 08`;
+      document.getElementById('info-container').classList.add('active');
+      document.getElementById('page-progress').style.height = `${progress*100}%`;
+    }
+    init();
+  </script>
+</body>
+
+</html>
