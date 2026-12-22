@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>S H O W R O O M // 08 — Particle Edition</title>
+  <title>S H O W R O O M — Particle Edition</title>
 
   <link href="https://api.fontshare.com/v2/css?f[]=clash-display@200,400,600,700&f[]=general-sans@300,400,500&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
@@ -144,7 +144,7 @@
   <div id="ui-layer">
     <div id="info-container" class="car-info">
       <div class="flex items-start gap-4 mt-4">
-        <div id="car-index" class="font-mono text-sm border border-white/30 px-2 py-1">01 / 08</div>
+        <div id="car-index" class="font-mono text-sm border border-white/30 px-2 py-1">— / —</div>
         <p id="car-desc" class="font-body text-sm max-w-sm opacity-80 uppercase">Initializing vehicle data</p>
       </div>
     </div>
@@ -216,11 +216,14 @@
     ];
 // One GPU particle body, shared by the visible and directional shadow passes.
 // The path is time-parameterized by the showroom sequence, not by curve length.
+const MOBILE_GPU=matchMedia('(pointer: coarse)').matches||innerWidth<700;
+const PARTICLE_CAPACITY=MOBILE_GPU?128000:252000;
+const GPU_PROFILE={pixelRatio:MOBILE_GPU?1.25:2,liquidScale:MOBILE_GPU?.55:.85,shadowSize:MOBILE_GPU?2048:4096};
 const EFFECT = {
-  count:252000, radius:.35, turbulence:0.00,
+  count:MOBILE_GPU?80000:252000, radius:.35, turbulence:0.00,
   curlScale:.20, tail:0.00, speed:1.14, size:2.40, attraction:1.00,
   circulation:.05, filaments:2.50, twist:0.00, referenceFlow:true,
-  carCollision:true, collisionPadding:.04, liquidSurface:true, liquidGloss:2.00, liquidSplat:3.50,
+  carCollision:true, collisionPadding:.04, liquidSurface:!MOBILE_GPU, liquidGloss:2.00, liquidSplat:3.50,
   studioKey:3.30, studioFill:1.05, studioRim:1.20, studioTop:1.15,
   studioExposure:.70, studioReflections:.45, studioVignette:.17,
   shadowStrength:1.00, exposure:1.48, color:'#ffffff', idle:true,
@@ -685,16 +688,16 @@ function buildCarCollisionAtlas(){
   return {texture:tex,bounds,valid:meta.filter((v,i)=>i%4===3&&v>0).length};
 }
 const COLLISION_GLSL=`
-uniform sampler2D uCollisionAtlas,uCollisionBounds;
-uniform float uCollisionEnabled,uCollisionPadding,uCarSpacing;
+uniform highp sampler2D uCollisionAtlas,uCollisionBounds;
+uniform float uCollisionEnabled,uCollisionPadding,uCarSpacing,uCarCount;
 vec4 carDistance(vec3 p){
-  float i=clamp(floor(-p.z/uCarSpacing+.5),0.,7.);
-  vec4 bounds=texture2D(uCollisionBounds,vec2((i+.5)/8.,.5));
+  float i=clamp(floor(-p.z/uCarSpacing+.5),0.,uCarCount-1.);
+  vec4 bounds=texture2D(uCollisionBounds,vec2((i+.5)/uCarCount,.5));
   if(bounds.w<.001)return vec4(0.,1.,0.,2.);
   vec3 q=(p-bounds.xyz)/bounds.w+19.5;
   if(any(lessThan(q,vec3(0.)))||any(greaterThan(q,vec3(39.))))return vec4(0.,1.,0.,2.);
   float z=floor(q.z);
-  vec2 uv=vec2((i*40.+q.x+.5)/320.,(z*40.+q.y+.5)/1600.);
+  vec2 uv=vec2((i*40.+q.x+.5)/(40.*uCarCount),(z*40.+q.y+.5)/1600.);
   vec2 uv2=vec2(uv.x,(min(39.,z+1.)*40.+q.y+.5)/1600.);
   vec4 a=texture2D(uCollisionAtlas,uv),b=texture2D(uCollisionAtlas,uv2);
   vec4 f=mix(a,b,fract(q.z));
@@ -716,13 +719,14 @@ const PARTICLE_VERTEX = `
 attribute vec4 aSeed;
 attribute vec3 aSphere;
 attribute float aIndex;
-uniform sampler2D uPath,uGlyph,uPaint;
+uniform highp sampler2D uPath,uGlyph,uPaint;
 uniform float uProgress,uTime,uRadius,uCurl,uTurb,uTail,uSize,uAttract,uForm,uWrite,uCar,uTitleWidth,uTitleHeight,uPxScale,uShadowPass;
 uniform vec3 uTitleCenter,uTitleRight,uTitleUp;
-uniform vec3 uElasticOffset;
+uniform vec3 uElasticOffset,uEmitterHead;
 uniform float uFlowClock,uFilaments,uTwist,uUseSimulation,uPointLimit,uLiquidRadiusScale;
 varying float vViewDepth,vLiquidRadius;
-uniform sampler2D uSimState;
+uniform highp sampler2D uSimState,uSimInitial;
+uniform float uSimHeight,uSimActive;
 uniform vec3 uPointerOrigin,uPointerDir;
 uniform float uPointerAmount,uPointerRadius,uPointerStrength;
 ${COLLISION_GLSL}
@@ -730,10 +734,10 @@ uniform float uCursorDetract,uCursorTime;
 uniform vec4 uCursorLobes[4];
 varying vec3 vPaint;
 vec3 paintAt(float car){
-  float at=clamp(car,0.,7.);
+  float at=clamp(car,0.,uCarCount-1.);
   float i=floor(at), f=smoothstep(.28,.72,fract(at));
-  vec3 a=texture2D(uPaint,vec2((i+.5)/8.,.5)).rgb;
-  vec3 b=texture2D(uPaint,vec2((min(i+1.,7.)+.5)/8.,.5)).rgb;
+  vec3 a=texture2D(uPaint,vec2((i+.5)/uCarCount,.5)).rgb;
+  vec3 b=texture2D(uPaint,vec2((min(i+1.,uCarCount-1.)+.5)/uCarCount,.5)).rgb;
   return mix(a,b,f);
 }
 vec2 turn90(vec2 q){return vec2(-q.y,q.x);}
@@ -821,57 +825,71 @@ void main(){
   // New parcels enter at the head, travel along the spline's trailing branch,
   // and retire gradually. The life fade hides recycling rather than teleporting
   // visible particles back to the head.
-  vec4 sim=texture2D(uSimState,vec2((mod(aIndex,512.)+.5)/512.,(floor(aIndex/512.)+.5)/512.));
+  vec2 stateUV=vec2((mod(aIndex,512.)+.5)/512.,(floor(aIndex/512.)+.5)/uSimHeight);
+  vec4 sim=vec4(0.);
+  if(uUseSimulation>.5){
+    sim=aIndex<uSimActive?texture2D(uSimState,stateUV):texture2D(uSimInitial,stateUV);
+  }
   float age=uUseSimulation>.5?1.-clamp(sim.w,0.,1.):fract(aSeed.x+uFlowClock);
   float birth=uFlowClock-age;
   float lag=pow(age,2.45), t=uProgress-lag*uTail;
   float lifeFade=uUseSimulation>.5?smoothstep(0.,.18,sim.w):smoothstep(.0,.055,age)*(1.-smoothstep(.77,1.,age));
-  vec3 center=pathAt(uUseSimulation>.5?uProgress:t);
-  vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
-  vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
-  vec3 up=normalize(cross(tangent,side));
-  vec3 parcel=uUseSimulation>.5?sim.xyz:advectParcel(aSphere,age,birth,t);
-  // Unequal stream branches separate in midlife, coil along the tail and
-  // converge again. Their phase, handedness and width intentionally differ.
-  float lane=min(2.,floor(aSeed.w*3.));
-  float hand=lane<.5?1.:(lane<1.5?-1.:.63);
-  float branchPhase=lane*2.19+.37*sin(lane*2.4)+birth*(1.44+lane*.19)
-    +hand*age*(3.9+uTwist*3.8);
-  float split=smoothstep(.10,.36,age)*(1.-smoothstep(.63,.97,age));
-  float branchAmplitude=split*uFilaments*(1.18+.39*sin(birth*1.47+lane*2.7));
-  vec2 strand=vec2(cos(branchPhase),sin(branchPhase+.27*sin(age*7.+lane)))*branchAmplitude;
-  vec3 branch=vec3(strand,.24*split*uFilaments*sin(branchPhase*1.4));
-  // Stretch the filament in its local direction of travel. The dense head
-  // stays compact; outward dispersion depends on individual parcel age.
-  float spread=uRadius*(.60+lag*1.50);
-  // Narrow each branch while it separates, so distinct ribbons emerge.
-  parcel.xy*=mix(1.,.49,split*min(1.,uFilaments*.78));
-  parcel.z*=1.+split*.34;
-  vec3 advected=uUseSimulation>.5?sim.xyz:parcel+branch;
-  vec3 local=(side*advected.x+up*advected.y+tangent*advected.z*.87)*spread;
   float wisps=step(.94,aSeed.w);
-  vec3 shedding=(side*strand.x+up*strand.y-tangent*.3)*spread;
-  // In persistent mode the advection state is a spatial offset from the moving emitter.
-  vec3 p=uUseSimulation>.5?center+sim.xyz*uRadius:center+local+wisps*(local*.64+shedding*.9);
+  vec3 p,local;
+  if(uUseSimulation>.5){
+    // The simulation stores world-oriented offsets. No path sampling or
+    // procedural streamline construction is needed in the persistent passes.
+    local=sim.xyz*uRadius;
+    p=uEmitterHead+local;
+  }else{
+    vec3 center=pathAt(t);
+    vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
+    vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
+    vec3 up=normalize(cross(tangent,side));
+    vec3 parcel=advectParcel(aSphere,age,birth,t);
+    // Unequal stream branches separate in midlife, coil along the tail and
+    // converge again. Their phase, handedness and width intentionally differ.
+    float lane=min(2.,floor(aSeed.w*3.));
+    float hand=lane<.5?1.:(lane<1.5?-1.:.63);
+    float branchPhase=lane*2.19+.37*sin(lane*2.4)+birth*(1.44+lane*.19)
+      +hand*age*(3.9+uTwist*3.8);
+    float split=smoothstep(.10,.36,age)*(1.-smoothstep(.63,.97,age));
+    float branchAmplitude=split*uFilaments*(1.18+.39*sin(birth*1.47+lane*2.7));
+    vec2 strand=vec2(cos(branchPhase),sin(branchPhase+.27*sin(age*7.+lane)))*branchAmplitude;
+    vec3 branch=vec3(strand,.24*split*uFilaments*sin(branchPhase*1.4));
+    // Stretch the filament in its local direction of travel. The dense head
+    // stays compact; outward dispersion depends on individual parcel age.
+    float spread=uRadius*(.60+lag*1.50);
+    // Narrow each branch while it separates, so distinct ribbons emerge.
+    parcel.xy*=mix(1.,.49,split*min(1.,uFilaments*.78));
+    parcel.z*=1.+split*.34;
+    vec3 advected=parcel+branch;
+    local=(side*advected.x+up*advected.y+tangent*advected.z*.87)*spread;
+    vec3 shedding=(side*strand.x+up*strand.y-tangent*.3)*spread;
+    p=center+local+wisps*(local*.64+shedding*.9);
+  }
   float elasticWeight=.18+.82*(.55*age+.45*aSeed.w);
   p+=uElasticOffset*elasticWeight;
   p.y=max(.045,p.y);
   // Only a fraction peels from the stream to deposit ink; the main cloud never collapses.
-  float eligible=1.-smoothstep(uAttract*.32-.025,uAttract*.32+.025,aSeed.y);
-  float j=mod(aIndex,32768.);
-  vec3 glyph=texture2D(uGlyph,vec2((mod(j,256.)+.5)/256.,(floor(j/256.)+uCar*128.+.5)/(128.*8.))).xyz;
-  float ahead=uWrite-glyph.x;
-  float localWrite=smoothstep(-.12,-.025,ahead)*(1.-smoothstep(.035,.20,ahead));
-  float form=uForm*eligible*localWrite;
-  vec3 goal=uTitleCenter+uTitleRight*glyph.x*uTitleWidth+uTitleUp*glyph.y*uTitleHeight;
-  goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
-  p=mix(p,goal,form);
+  float form=0.;
+  if(uForm>.001){
+    float eligible=1.-smoothstep(uAttract*.32-.025,uAttract*.32+.025,aSeed.y);
+    float j=mod(aIndex,32768.);
+    vec3 glyph=texture2D(uGlyph,vec2((mod(j,256.)+.5)/256.,(floor(j/256.)+uCar*128.+.5)/(128.*uCarCount))).xyz;
+    float ahead=uWrite-glyph.x;
+    float localWrite=smoothstep(-.12,-.025,ahead)*(1.-smoothstep(.035,.20,ahead));
+    form=uForm*eligible*localWrite;
+    vec3 goal=uTitleCenter+uTitleRight*glyph.x*uTitleWidth+uTitleUp*glyph.y*uTitleHeight;
+    goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
+    p=mix(p,goal,form);
+  }
   p=mix(p,distortCursor(p,aSeed.y,form),uUseSimulation>.5?.42:1.);
   p=projectCarCollision(p);
   p.y=max(.045,p.y);
   vec3 pigment=paintAt(-p.z/uCarSpacing);
   pigment=mix(pigment*.72,min(vec3(1.),pigment*1.18+vec3(.025)),smoothstep(.15,.85,aSeed.w));
-  vPaint=mix(pigment,paintAt(uCar),form);
+  vPaint=form>.001?mix(pigment,paintAt(uCar),form):pigment;
   vWorld=p;
   vNormal=normalize(mix(normalize(local+vec3(.0001)),normalize(cross(uTitleRight,uTitleUp)),form));
   vForm=form;vSpark=pow(aSeed.z,9.);
@@ -1018,31 +1036,30 @@ vec3 curl( in vec3 p, in float noiseTime, in float persistence ) {
 }
 
 `;
-const SIM_SIZE=512;
+const SIM_WIDTH=512, SIM_HEIGHT=Math.ceil(PARTICLE_CAPACITY/SIM_WIDTH);
 const SIM_CURSOR=PARTICLE_VERTEX.slice(PARTICLE_VERTEX.indexOf('vec2 turn90('),PARTICLE_VERTEX.indexOf('varying vec3 vWorld'));
-const SIM_PATH=PARTICLE_VERTEX.slice(PARTICLE_VERTEX.indexOf('vec3 pathAt('),PARTICLE_VERTEX.indexOf('vec3 vortex('));
 const REFERENCE_SIM_FRAGMENT=`
-uniform sampler2D uState,uSeed,uPath;
-uniform float uDelta,uClock,uCurl,uTurb,uTwist,uFilaments,uCirculation,uActive,uProgress,uPrevProgress,uRadius,uTail;
-uniform vec3 uPointerOrigin,uPointerDir,uElasticOffset;
+uniform highp sampler2D uState,uSeed,uInitial;
+uniform float uSimHeight,uPreviousActive,uFrameDelta,uScrollElasticity;
+uniform float uDelta,uClock,uCurl,uTurb,uTwist,uFilaments,uCirculation,uActive,uRadius,uTail;
+uniform vec3 uPointerOrigin,uPointerDir,uElasticOffset,uEmitterHead,uEmitterTangent,uEmitterAcross,uEmitterUp,uEmitterMove;
 uniform float uPointerAmount,uPointerRadius,uPointerStrength,uCursorDetract,uCursorTime;
 uniform vec4 uCursorLobes[4];
 ${REFERENCE_CURL}
 ${SIM_CURSOR}
-${SIM_PATH}
 ${COLLISION_GLSL}
 void main(){
-  vec2 uv=gl_FragCoord.xy/512.;
-  vec4 old=texture2D(uState,uv),seed=texture2D(uSeed,uv);
   float index=floor(gl_FragCoord.x)+floor(gl_FragCoord.y)*512.;
-  if(index>=uActive){gl_FragColor=old;return;}
+  if(index>=uActive){gl_FragColor=vec4(0.);return;}
+  vec2 uv=gl_FragCoord.xy/vec2(512.,uSimHeight);
+  // Newly enabled indices must not sample stale, unrendered ping-pong rows.
+  vec4 old=index<uPreviousActive?texture2D(uState,uv):texture2D(uInitial,uv);
+  vec4 seed=texture2D(uSeed,uv);
   float dt=uDelta;
   float life=old.w-dt*uCirculation*(.90+.20*seed.w);
   vec3 position=old.xyz;
-  vec3 head=pathAt(uProgress);
-  vec3 tangent=normalize(pathAt(uProgress+.0007)-pathAt(uProgress-.0007)+vec3(.00001));
-  vec3 across=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
-  vec3 up=normalize(cross(tangent,across));
+  vec3 head=uEmitterHead;
+  vec3 tangent=uEmitterTangent,across=uEmitterAcross,up=uEmitterUp;
   float side=step(.5,seed.w)*2.-1.;
   float radius=max(.12,uRadius);
   if(life<=.001){
@@ -1053,11 +1070,13 @@ void main(){
     position=nozzle*uFilaments+across*seed.x*.24+up*seed.y*.36+tangent*seed.z*.17;
     life=.50+.499*fract(seed.w*21.4131+uClock*.31);
   }else{
-    // Move the reference frame, not the cloud: recently emitted particles
-    // remain in the wake. Limit inherited travel on fast scroll jumps.
-    vec3 move=(pathAt(uPrevProgress)-head)/radius;
-    move*=min(1.,.40/max(.0001,length(move)));
-    position+=move*clamp(uTail*43.,0.,.82);
+    // Tail controls wake retention; elasticity adds a modest age-dependent
+    // lag even at tail=0. A per-second cap keeps it frame-rate independent.
+    float ageWeight=.25+.75*(1.-life);
+    float retention=clamp(uTail*43.+.095*uScrollElasticity*ageWeight,0.,.82);
+    vec3 move=uEmitterMove/radius*retention;
+    float maxMove=5.0*max(0.,uFrameDelta);
+    position+=move*min(1.,maxMove/max(.0001,length(move)));
     float age=1.-life;
     vec3 velocity=curl(position*max(.07,uCurl),uClock*1.30,1.20+age*.35);
     velocity*=min(1.,9./max(.001,length(velocity)));
@@ -1086,7 +1105,7 @@ void main(){
 }
 `;
 function createReferenceSimulation(sphere,seeds,shared){
-  const initial=new Float32Array(SIM_SIZE*SIM_SIZE*4),staticSeed=new Float32Array(initial.length);
+  const initial=new Float32Array(SIM_WIDTH*SIM_HEIGHT*4),staticSeed=new Float32Array(initial.length);
   for(let i=0;i<sphere.length/3;i++){
     const age=seeds[i*4],scale=.32+age*.83;
     for(let k=0;k<3;k++){
@@ -1096,10 +1115,10 @@ function createReferenceSimulation(sphere,seeds,shared){
     staticSeed[i*4+3]=seeds[i*4+3];
     initial[i*4+3]=1-age;
   }
-  const init=particleDataTexture(initial,SIM_SIZE,SIM_SIZE);
-  const seed=particleDataTexture(staticSeed,SIM_SIZE,SIM_SIZE);
+  const init=particleDataTexture(initial,SIM_WIDTH,SIM_HEIGHT);
+  const seed=particleDataTexture(staticSeed,SIM_WIDTH,SIM_HEIGHT);
   // A valid initial texture also serves as the unused sampler in fallback mode.
-  shared.uSimState.value=init;
+  shared.uSimState.value=init;shared.uSimInitial.value=init;
   let a=null,b=null;
   const previous=renderer.getRenderTarget();
   try{
@@ -1111,16 +1130,16 @@ function createReferenceSimulation(sphere,seeds,shared){
     }
     const opts={format:THREE.RGBAFormat,type:THREE.FloatType,depthBuffer:false,stencilBuffer:false,
       minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,generateMipmaps:false};
-    a=new THREE.WebGLRenderTarget(SIM_SIZE,SIM_SIZE,opts);b=new THREE.WebGLRenderTarget(SIM_SIZE,SIM_SIZE,opts);
+    a=new THREE.WebGLRenderTarget(SIM_WIDTH,SIM_HEIGHT,opts);b=new THREE.WebGLRenderTarget(SIM_WIDTH,SIM_HEIGHT,opts);
     for(const rt of [a,b]){
       renderer.setRenderTarget(rt);
       if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('incomplete float framebuffer');
     }
     const U=value=>({value});
     const uniforms={
-      uState:U(init),uSeed:U(seed),uDelta:U(0),uClock:U(0),uCirculation:U(EFFECT.circulation),uActive:U(EFFECT.count),
-      uPath:shared.uPath,uCollisionAtlas:shared.uCollisionAtlas,uCollisionBounds:shared.uCollisionBounds,uCollisionEnabled:shared.uCollisionEnabled,uCollisionPadding:shared.uCollisionPadding,uCarSpacing:shared.uCarSpacing,uCurl:shared.uCurl,uTurb:shared.uTurb,uTwist:shared.uTwist,uFilaments:shared.uFilaments,
-      uProgress:shared.uProgress,uPrevProgress:U(0),uElasticOffset:shared.uElasticOffset,uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
+      uState:U(init),uSeed:U(seed),uInitial:U(init),uSimHeight:shared.uSimHeight,uPreviousActive:U(0),uFrameDelta:U(0),uScrollElasticity:U(EFFECT.scrollElasticity),uDelta:U(0),uClock:U(0),uCirculation:U(EFFECT.circulation),uActive:U(EFFECT.count),
+      uCollisionAtlas:shared.uCollisionAtlas,uCollisionBounds:shared.uCollisionBounds,uCollisionEnabled:shared.uCollisionEnabled,uCollisionPadding:shared.uCollisionPadding,uCarSpacing:shared.uCarSpacing,uCarCount:shared.uCarCount,uCurl:shared.uCurl,uTurb:shared.uTurb,uTwist:shared.uTwist,uFilaments:shared.uFilaments,
+      uEmitterHead:shared.uEmitterHead,uEmitterTangent:shared.uEmitterTangent,uEmitterAcross:shared.uEmitterAcross,uEmitterUp:shared.uEmitterUp,uEmitterMove:U(v3()),uElasticOffset:shared.uElasticOffset,uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
       uPointerDir:shared.uPointerDir,uPointerAmount:shared.uPointerAmount,uPointerRadius:shared.uPointerRadius,
       uPointerStrength:shared.uPointerStrength,uCursorDetract:shared.uCursorDetract,uCursorTime:shared.uCursorTime,uCursorLobes:shared.uCursorLobes
     };
@@ -1128,7 +1147,7 @@ function createReferenceSimulation(sphere,seeds,shared){
       fragmentShader:REFERENCE_SIM_FRAGMENT,depthWrite:false,depthTest:false,toneMapped:false});
     const simScene=new THREE.Scene(),camera=new THREE.Camera(),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
     quad.frustumCulled=false;simScene.add(quad);
-    return {a,b,init,seed,uniforms,scene:simScene,camera,hasFrame:false,clock:0,previousProgress:0};
+    return {a,b,init,seed,uniforms,scene:simScene,camera,hasFrame:false,clock:0,previousProgress:0,previousActive:0};
   }catch(error){
     if(a)a.dispose();if(b)b.dispose();seed.dispose();
     console.warn('Reference curl GPU simulation unavailable; using procedural flow.',error);
@@ -1147,10 +1166,16 @@ function stepReferenceSimulation(dt){
   sim.clock+=step;
   sim.uniforms.uDelta.value=step;
   sim.uniforms.uClock.value=sim.clock;
-  sim.uniforms.uPrevProgress.value=sim.previousProgress;
+  sampleEmitter(sim.previousProgress,sim.uniforms.uEmitterMove.value).sub(u.uEmitterHead.value);
   sim.previousProgress=u.uProgress.value;
   sim.uniforms.uCirculation.value=EFFECT.circulation;
   sim.uniforms.uActive.value=EFFECT.count;
+  sim.uniforms.uPreviousActive.value=sim.previousActive;
+  sim.uniforms.uFrameDelta.value=dt;
+  sim.uniforms.uScrollElasticity.value=EFFECT.scrollElasticity;
+  // Only rasterize active rows. Target scissor is respected by Three r128.
+  sim.b.scissor.set(0,0,SIM_WIDTH,Math.ceil(EFFECT.count/SIM_WIDTH));
+  sim.b.scissorTest=true;
   sim.uniforms.uState.value=sim.hasFrame?sim.a.texture:sim.init;
   const previous=renderer.getRenderTarget();
   try{
@@ -1158,8 +1183,8 @@ function stepReferenceSimulation(dt){
     renderer.render(sim.scene,sim.camera);
   }finally{renderer.setRenderTarget(previous);}
   [sim.a,sim.b]=[sim.b,sim.a];
-  sim.hasFrame=true;
-  u.uSimState.value=sim.a.texture;
+  sim.hasFrame=true;sim.previousActive=EFFECT.count;
+  u.uSimActive.value=sim.previousActive;u.uSimState.value=sim.a.texture;
 }
 const PARTICLE_FRAGMENT = `
 #include <common>
@@ -1215,7 +1240,7 @@ void main(){
 // nearest particle depth + additive, weighted sprite-normal accumulation.
 // The resolve pass makes the discrete splats read as a connected glossy surface.
 const LIQUID_DEPTH_FRAGMENT=`
-uniform sampler2D uOpaqueDepth;
+uniform highp sampler2D uOpaqueDepth;
 uniform vec2 uBufferSize;
 uniform float uNear,uFar;
 varying vec3 vPaint;
@@ -1231,7 +1256,7 @@ void main(){
 }
 `;
 const LIQUID_NORMAL_FRAGMENT=`
-uniform sampler2D uFront,uOpaqueDepth;
+uniform highp sampler2D uFront,uOpaqueDepth;
 uniform vec2 uBufferSize;
 uniform float uNear,uFar;
 varying float vAlpha,vViewDepth,vLiquidRadius;
@@ -1257,7 +1282,7 @@ void main(){
 const LIQUID_RESOLVE_FRAGMENT=`
 #include <common>
 #include <packing>
-uniform sampler2D uSceneColor,uFront,uNormals,uShadowMap;
+uniform highp sampler2D uSceneColor,uFront,uNormals,uShadowMap;
 uniform vec2 uLiquidTexel;
 uniform mat4 uInvProjection,uCameraWorld,uShadowMatrix;
 uniform vec3 uKeyView,uRimView,uBase;
@@ -1317,7 +1342,7 @@ function makeLiquidPipeline(g,shared){
     const gl=renderer.getContext();
     if(!renderer.capabilities.isWebGL2||!gl.getExtension('EXT_color_buffer_float'))throw Error('WebGL 2 float surface buffers unavailable');
     const size=renderer.getDrawingBufferSize(new THREE.Vector2());
-    const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y)),w=Math.max(1,Math.floor(W*.85)),h=Math.max(1,Math.floor(H*.85));
+    const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y)),w=Math.max(1,Math.floor(W*GPU_PROFILE.liquidScale)),h=Math.max(1,Math.floor(H*GPU_PROFILE.liquidScale));
     const opaque=new THREE.WebGLRenderTarget(W,H,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false});
     opaque.depthTexture=new THREE.DepthTexture(W,H,THREE.UnsignedIntType);opaque.depthTexture.minFilter=opaque.depthTexture.magFilter=THREE.NearestFilter;
     const precision={type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false};
@@ -1351,17 +1376,18 @@ function renderShowroom(){
   const size=renderer.getDrawingBufferSize(new THREE.Vector2());
   const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y));
   if(W!==l.W||H!==l.H){
-    l.W=W;l.H=H;l.w=Math.max(1,Math.floor(W*.85));l.h=Math.max(1,Math.floor(H*.85));
+    l.W=W;l.H=H;l.w=Math.max(1,Math.floor(W*GPU_PROFILE.liquidScale));l.h=Math.max(1,Math.floor(H*GPU_PROFILE.liquidScale));
     l.opaque.setSize(W,H);l.front.setSize(l.w,l.h);l.normals.setSize(l.w,l.h);
     l.common.uBufferSize.value.set(l.w,l.h);l.resolve.uLiquidTexel.value.set(1/l.w,1/l.h);
   }
   const prev=renderer.getRenderTarget(),clear=renderer.getClearColor(new THREE.Color()).clone(),alpha=renderer.getClearAlpha();
   const auto=renderer.autoClear,shadows=renderer.shadowMap.enabled;
-  const mainMat=effect.points.material,write=mainMat.colorWrite;
   try{
-    // Leave points in the scene for their real shadow pass, but not their normal color pass.
-    mainMat.colorWrite=false;renderer.autoClear=true;
-    renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);mainMat.colorWrite=write;
+    // The r128 shadow renderer runs first using renderBufferDirect.
+    // Main-pass onBeforeRender then sets draw count to zero, preserving shadows.
+    effect.skipOpaquePoints=true;renderer.autoClear=true;
+    renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);
+    effect.skipOpaquePoints=false;effect.g.setDrawRange(0,EFFECT.count);
     renderer.shadowMap.enabled=false;renderer.setClearColor(0x000000,0);
     l.common.uPxScale.value=effect.shared.uPxScale.value*(l.h/l.H)*EFFECT.liquidSplat;
     l.common.uLiquidRadiusScale.value=EFFECT.liquidSplat;
@@ -1377,9 +1403,9 @@ function renderShowroom(){
     renderer.setRenderTarget(prev);renderer.render(l.screen,l.screenCam);
   }catch(error){
     console.warn("Liquid rendering failed; restoring particle rendering",error);EFFECT.liquidSurface=false;
-    mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.shadowMap.enabled=shadows;renderer.render(scene,camera);
+    effect.skipOpaquePoints=false;effect.g.setDrawRange(0,EFFECT.count);renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.shadowMap.enabled=shadows;renderer.render(scene,camera);
   }finally{
-    mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;renderer.shadowMap.enabled=shadows;
+    effect.skipOpaquePoints=false;effect.g.setDrawRange(0,EFFECT.count);renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;renderer.shadowMap.enabled=shadows;
   }
 }
 // ------------------------------------------------------------
@@ -1429,16 +1455,16 @@ function createEffect(){
   const glyphs=createGlyphs();
   let colliders;
   try{colliders=buildCarCollisionAtlas();}catch(error){console.warn('Car collision capture failed',error);EFFECT.carCollision=false;
-    const empty=new Uint8Array(320*1600*4),tex=new THREE.DataTexture(empty,320,1600,THREE.RGBAFormat);tex.needsUpdate=true;
-    colliders={texture:tex,bounds:particleDataTexture(new Float32Array(32),8,1),valid:0};
+    const empty=new Uint8Array(4),tex=new THREE.DataTexture(empty,1,1,THREE.RGBAFormat);tex.needsUpdate=true;
+    colliders={texture:tex,bounds:particleDataTexture(new Float32Array(carsData.length*4),carsData.length,1),valid:0};
   }
-  const paletteData=new Float32Array(32);
+  const paletteData=new Float32Array(carsData.length*4);
   for(let k=0;k<carsData.length;k++){
     const col=paintColors[k]||new THREE.Color(carsData[k].fallbackPaint).convertSRGBToLinear();
     paletteData.set([col.r,col.g,col.b,1],k*4);
   }
-  const paletteTex=particleDataTexture(paletteData,8,1);
-  const n=252000, pos=new Float32Array(n*3),seeds=new Float32Array(n*4),sphere=new Float32Array(n*3),indices=new Float32Array(n);
+  const paletteTex=particleDataTexture(paletteData,carsData.length,1);
+  const n=PARTICLE_CAPACITY, pos=new Float32Array(n*3),seeds=new Float32Array(n*4),sphere=new Float32Array(n*3),indices=new Float32Array(n);
   for(let i=0;i<n;i++){
     for(let k=0;k<4;k++)seeds[4*i+k]=random();
     const z=random()*2-1,a=random()*Math.PI*2,r=Math.pow(random(),.46),h=Math.sqrt(1-z*z)*r;
@@ -1450,8 +1476,8 @@ function createEffect(){
   g.setDrawRange(0,EFFECT.count);
   const U=x=>({value:x});
   const shared={
-    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uElasticOffset:U(v3()),uTime:U(0),uFlowClock:U(0),
-    uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
+    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uCarCount:U(carsData.length),uProgress:U(0),uEmitterHead:U(v3()),uEmitterTangent:U(v3(1)),uEmitterAcross:U(v3(0,0,1)),uEmitterUp:U(v3(0,1,0)),uElasticOffset:U(v3()),uTime:U(0),uFlowClock:U(0),
+    uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uSimInitial:U(null),uSimHeight:U(SIM_HEIGHT),uSimActive:U(0),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
     uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
     uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),uPointLimit:U(9),uLiquidRadiusScale:U(1),
     uPointerOrigin:U(v3()),uPointerDir:U(v3(0,0,-1)),uPointerAmount:U(0),uPointerRadius:U(0),uPointerStrength:U(EFFECT.cursorPull),
@@ -1467,7 +1493,10 @@ function createEffect(){
   const depth=new THREE.ShaderMaterial({uniforms:{...shared,uPxScale:U(2048/32),uShadowPass:U(1)},vertexShader:PARTICLE_VERTEX,fragmentShader:PARTICLE_DEPTH_FRAGMENT,
     depthTest:true,depthWrite:true,blending:THREE.NoBlending,toneMapped:false});
   const points=new THREE.Points(g,material);points.frustumCulled=false;points.castShadow=true;points.receiveShadow=true;points.customDepthMaterial=depth;
-  points.renderOrder=5;scene.add(points);
+  points.renderOrder=5;
+  points.onBeforeRender=()=>{if(effect&&effect.skipOpaquePoints)g.setDrawRange(0,0);};
+  points.onAfterRender=()=>{if(effect&&effect.skipOpaquePoints)g.setDrawRange(0,EFFECT.count);};
+  scene.add(points);
   const titleUniforms={uMask:U(glyphs.list[0]),uWrite:shared.uWrite,uOpacity:U(0)};
   const title=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.ShaderMaterial({uniforms:titleUniforms,transparent:true,depthWrite:false,depthTest:false,
     vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
@@ -1485,7 +1514,7 @@ function createEffect(){
   title.renderOrder=4;title.frustumCulled=false;scene.add(title);
   effect={pathData,pathTex,glyphs,points,g,shared,lit,depth,title,titleUniforms,paletteTex,sim:null,colliders};
   effect.sim=createReferenceSimulation(sphere,seeds,shared);
-  effect.liquid=makeLiquidPipeline(g,shared);
+  effect.liquid=EFFECT.liquidSurface?makeLiquidPipeline(g,shared):null;
   rebuildParticleSpline();
 }
 function setLightUniforms(){
@@ -1501,6 +1530,7 @@ function setLightUniforms(){
 }
 function pointsShadowEnabled(){return !!(effect&&effect.points.castShadow&&renderer.shadowMap.enabled);}
 let eddyTime=0, flowClock=0;
+const emitterBefore=v3(),emitterAfter=v3(),emitterUpAxis=v3(0,1,0);
 function updateEffect(p,dt){
   if(!effect)return;
   const i=Math.min(carsData.length-1,Math.floor(p*carsData.length)),phase=p*carsData.length-i;
@@ -1510,7 +1540,17 @@ function updateEffect(p,dt){
     flowClock+=dt*EFFECT.speed*EFFECT.circulation;
   }
   const title=titlePose(camera.position,currentLookTarget,camera.aspect);
-  u.uProgress.value=p;u.uElasticOffset.value.copy(travel.offset);u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
+  u.uProgress.value=p;
+  sampleEmitter(p,u.uEmitterHead.value);
+  sampleEmitter(p-.0007,emitterBefore);sampleEmitter(p+.0007,emitterAfter);
+  u.uEmitterTangent.value.copy(emitterAfter).sub(emitterBefore);
+  if(u.uEmitterTangent.value.lengthSq()<1e-10)u.uEmitterTangent.value.set(1,0,0);
+  u.uEmitterTangent.value.normalize();
+  u.uEmitterAcross.value.crossVectors(emitterUpAxis,u.uEmitterTangent.value);
+  if(u.uEmitterAcross.value.lengthSq()<1e-10)u.uEmitterAcross.value.set(1,0,0);
+  u.uEmitterAcross.value.normalize();
+  u.uEmitterUp.value.crossVectors(u.uEmitterTangent.value,u.uEmitterAcross.value).normalize();
+  u.uElasticOffset.value.copy(travel.offset);u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
   u.uCollisionEnabled.value=EFFECT.carCollision?1:0;u.uCollisionPadding.value=EFFECT.collisionPadding;
   u.uFilaments.value=EFFECT.filaments;u.uTwist.value=EFFECT.twist;u.uRadius.value=EFFECT.radius;u.uCurl.value=EFFECT.curlScale;
   u.uTurb.value=EFFECT.turbulence;u.uTail.value=EFFECT.tail;u.uSize.value=EFFECT.size;u.uAttract.value=EFFECT.attraction;
@@ -1548,15 +1588,21 @@ function installParticleControls(){
   document.body.append(panel);
   const $=s=>document.getElementById(s);
   $('p-toggle').onclick=()=>{$('p-panel').hidden=!$('p-panel').hidden;};
-  $('p-count').value=EFFECT.count;$('p-count').onchange=e=>{EFFECT.count=+e.target.value;effect.g.setDrawRange(0,EFFECT.count);};
+  for(const opt of [...$('p-count').options])if(+opt.value>PARTICLE_CAPACITY)opt.remove();
+  $('p-count').value=EFFECT.count;
+  $('p-count').onchange=e=>{EFFECT.count=Math.min(PARTICLE_CAPACITY,+e.target.value);effect.g.setDrawRange(0,EFFECT.count);};
   const sliders=[['radius','Cloud radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',0,.040,.001],['speed','Flow speed',0,2,.01],['scrollElasticity','Scroll elasticity',0,2,.05],['circulation','Particle lifetime rate',.05,1.0,.01],
     ['filaments','Filament splitting',0,2.5,.05],['twist','Vortex twist',0,2.5,.05],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01],['collisionPadding','Surface clearance',.04,.40,.01],['liquidSplat','Liquid cohesion',1,3.5,.05],['liquidGloss','Surface sheen',0,2,.05],['studioKey','Studio key',0,4,.05],['studioFill','Studio fill',0,2,.05],['studioRim','Studio rim',0,3,.05],['studioTop','Overhead strip',0,2,.05],['studioExposure','Studio exposure',.4,2,.05],['studioReflections','Reflections',0,2.5,.05],['studioVignette','Vignette',0,.4,.01]];
-  for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(2);};$('p-sliders').append(l);}
+  for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(k==="tail"?3:2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(k==="tail"?3:2);};$('p-sliders').append(l);}
   $('p-auto-color').onchange=e=>{EFFECT.autoColor=e.target.checked;};
   $('p-color').oninput=e=>{EFFECT.color=e.target.value;effect.lit.uBase.value.set(EFFECT.color).convertSRGBToLinear();EFFECT.autoColor=false;$('p-auto-color').checked=false;};
   $('p-liquid').checked=EFFECT.liquidSurface;
-  $('p-liquid').disabled=!effect.liquid;
-  $('p-liquid').onchange=e=>EFFECT.liquidSurface=e.target.checked&&!!effect.liquid;
+  $('p-liquid').disabled=!renderer.capabilities.isWebGL2||!renderer.getContext().getExtension('EXT_color_buffer_float');
+  $('p-liquid').onchange=e=>{
+    if(e.target.checked&&!effect.liquid)effect.liquid=makeLiquidPipeline(effect.g,effect.shared);
+    EFFECT.liquidSurface=e.target.checked&&!!effect.liquid;
+    e.target.checked=EFFECT.liquidSurface;
+  };
   $('p-car-collision').checked=EFFECT.carCollision;
   $('p-car-collision').disabled=!effect.colliders.valid;
   $('p-car-collision').onchange=e=>EFFECT.carCollision=e.target.checked;
@@ -1575,6 +1621,7 @@ function installParticleControls(){
     let scrollProgress = 0;
 
     function init() {
+      document.title="S H O W R O O M // "+String(carsData.length).padStart(2,"0")+" — Particle Edition";
       scene = new THREE.Scene();
       scene.background = new THREE.Color(0xe8e9eb);
       scene.fog = new THREE.FogExp2(0xe8e9eb, 0.006);
@@ -1584,7 +1631,7 @@ function installParticleControls(){
         antialias: true
       });
       renderer.setSize(innerWidth, innerHeight);
-      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.setPixelRatio(Math.min(devicePixelRatio, GPU_PROFILE.pixelRatio));
       renderer.outputEncoding = THREE.sRGBEncoding;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.1;
@@ -1598,7 +1645,7 @@ function installParticleControls(){
       const key = new THREE.DirectionalLight(0xfff7ef, EFFECT.studioKey);
       key.position.set(12, 18, 10);
       key.castShadow = true;
-      key.shadow.mapSize.set(innerWidth<700?2048:4096,innerWidth<700?2048:4096);
+      key.shadow.mapSize.set(GPU_PROFILE.shadowSize,GPU_PROFILE.shadowSize);
       key.shadow.radius = 4;
       keyLight=key; scene.add(key); scene.add(key.target);
       Object.assign(key.shadow.camera,{left:-15,right:15,top:15,bottom:-15,near:1,far:65});
@@ -1613,7 +1660,7 @@ function installParticleControls(){
       top.position.set(0, 25, 0);
       topLight=top; scene.add(top); scene.add(top.target);
       const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(200, 1000),
+        new THREE.PlaneGeometry(200, Math.max(1000,carsData.length*config.spacing+300)),
         new THREE.MeshStandardMaterial({
           color: 0xe0e2e4,
           roughness: 0.38,
@@ -1621,15 +1668,29 @@ function installParticleControls(){
         })
       );
       floor.rotation.x = -Math.PI / 2;
-      floor.position.z = -250;
+      floor.position.z = -(carsData.length-1)*config.spacing/2;
       floor.receiveShadow = true;
       scene.add(floor);studioMaterials.add(floor.material);
       loadCars();
+      let lastViewportWidth=window.innerWidth;
       window.addEventListener('resize', () => {
-        camera.aspect = innerWidth / innerHeight;
+        const width=window.innerWidth,height=window.innerHeight;
+        const widthChanged=width!==lastViewportWidth;
+        lastViewportWidth=width;
+        // Always update the actual viewport. Mobile browser chrome can change
+        // height every few frames mid-scroll; it must not restart the path.
+        camera.aspect = width / Math.max(1,height);
         camera.updateProjectionMatrix();
-        renderer.setSize(innerWidth, innerHeight);
-        rebuildParticleSpline();
+        renderer.setSize(width,height);
+        const touchDevice=matchMedia('(pointer: coarse)').matches||
+          (navigator.maxTouchPoints>0&&matchMedia('(hover: none)').matches);
+        if(effect&&(!touchDevice||widthChanged)){
+          buildCameraPath();rebuildParticleSpline();
+          const pos=poseAt(displayedProgress);
+          camera.position.set(pos.x,pos.y,pos.z);
+          currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
+          if(typeof ScrollTrigger!=='undefined')ScrollTrigger.refresh();
+        }
       });
     }
 
@@ -1679,14 +1740,7 @@ function installParticleControls(){
       });
     }
 
-    function startExperience() {
-      gsap.to('#loader', {
-        y: '-100%',
-        duration: 1.2,
-        ease: 'power4.inOut'
-      });
-      document.body.style.height = `${carsData.length*400}vh`;
-      gsap.registerPlugin(ScrollTrigger);
+    function buildCameraPath(){
       const radius = Math.max(12,Math.min(19,12 / Math.max(.63,camera.aspect)));
       const baseHeight = 2.5;
       const keyframes = [];
@@ -1755,6 +1809,20 @@ function installParticleControls(){
           lookY:THREE.MathUtils.lerp(a.lookY,b.lookY,l),
           lookZ:THREE.MathUtils.lerp(a.lookZ,b.lookZ,l)};
       };
+    }
+
+    function startExperience() {
+      gsap.to('#loader', {
+        y: '-100%',
+        duration: 1.2,
+        ease: 'power4.inOut'
+      });
+      document.body.style.height = `${carsData.length*400}vh`;
+      gsap.registerPlugin(ScrollTrigger);
+      // Prevent ScrollTrigger's own resize listener from refreshing on
+      // ordinary mobile address-bar motion, as well as our path rebuild guard.
+      ScrollTrigger.config({ignoreMobileResize:true});
+      buildCameraPath();
       createEffect(); installParticleControls(); installPointerField();
       let prior=performance.now();
       const initial=poseAt(0);camera.position.set(initial.x,initial.y,initial.z);
@@ -1763,7 +1831,6 @@ function installParticleControls(){
         trigger: document.body,
         start: 'top top',
         end: 'bottom bottom',
-        scrub: 2,
         onUpdate: self => {
           scrollProgress = self.progress;
         }
@@ -1792,10 +1859,10 @@ function installParticleControls(){
     function updateUI(progress) {
       const idx = Math.min(carsData.length - 1, Math.floor(progress * carsData.length));
       const d = carsData[idx];
-      currentTextIndex = idx;
+      if(currentTextIndex!==idx){currentTextIndex=idx;
       document.getElementById('car-desc').innerText = d.desc;
-      document.getElementById('car-index').innerText = `0${idx+1} / 08`;
-      document.getElementById('info-container').classList.add('active');
+      document.getElementById('car-index').innerText = `${String(idx+1).padStart(2,"0")} / ${String(carsData.length).padStart(2,"0")}`;
+      document.getElementById('info-container').classList.add('active');}
       document.getElementById('page-progress').style.height = `${progress*100}%`;
     }
     init();
