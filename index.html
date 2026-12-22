@@ -120,6 +120,11 @@
     #p-panel{background:#212326ee;border:1px solid #fff3;padding:12px;margin-top:5px;backdrop-filter:blur(9px);max-height:75vh;overflow:auto}
     #p-panel[hidden]{display:none}#p-panel label{display:flex;align-items:center;justify-content:space-between;gap:7px;margin:10px 0;white-space:nowrap}
     #p-panel input[type=range]{width:82px;accent-color:#d6dce2}#p-panel output{width:29px;text-align:right}
+    #p-panel label.studio-light{gap:5px}
+    #p-panel label.studio-light input[type=range]{width:62px}
+    #p-panel label.studio-light input[type=color]{width:24px;height:22px;padding:0;border:1px solid #ffffff35;border-radius:3px;background:transparent;cursor:pointer;flex:none}
+    #p-panel label.studio-light output{width:28px;flex:none}
+    #p-panel label.studio-light input[type=range]{flex:0 0 62px}
     #p-panel select{background:#333;color:#fff;font:11px monospace;border:none}
     #asset-notice{position:fixed;top:15px;left:15px;max-width:60%;padding:8px;background:#fff9;color:#222;font:11px monospace;z-index:30}
     @media(max-width:700px){#particle-controls{right:12px;top:12px;width:218px}.car-info{bottom:6vh}.progress-container{right:12px}}
@@ -220,6 +225,7 @@ const EFFECT = {
   circulation:1.00, filaments:0.00, twist:.30, referenceFlow:true,
   carCollision:true, collisionPadding:.04, liquidSurface:true, liquidGloss:2.00, liquidSplat:3.50,
   studioKey:4.00, studioFill:.35, studioRim:.35, studioTop:.25,
+  studioKeyColor:'#fff7ef',studioFillColor:'#dce9ff',studioRimColor:'#e5efff',studioTopColor:'#fffbf5',
   studioExposure:.45, studioReflections:.35, studioVignette:.40,
   shadowStrength:1.00, exposure:1.48, color:'#ffffff', idle:true,
   autoColor:true, cursorField:true, cursorRadius:24, cursorPull:0.00,
@@ -1356,7 +1362,9 @@ const LIQUID_RESOLVE_FRAGMENT=`
 uniform sampler2D uSceneColor,uFront,uNormals,uShadowMap;
 uniform vec2 uLiquidTexel;
 uniform mat4 uInvProjection,uCameraWorld,uShadowMatrix;
-uniform vec3 uKeyView,uRimView,uBase;
+uniform vec3 uKeyView,uFillView,uRimView,uTopView,uBase;
+uniform vec3 uKeyTint,uFillTint,uRimTint,uTopTint;
+uniform vec4 uLightScale;
 uniform float uGloss,uAutoColor,uShadowReady,uShadowStrength,uVignette;
 varying vec2 vUv;
 float sampleShadow(vec3 p){
@@ -1389,17 +1397,22 @@ void main(){
     vec3 V=normalize(-viewPos);
     vec3 world=(uCameraWorld*vec4(viewPos,1.)).xyz;
     float shadow=sampleShadow(world);
-    vec3 L=normalize(uKeyView),R=normalize(uRimView);
-    float key=max(0.,dot(N,L)),rim=max(0.,dot(N,R));
+    vec3 L=normalize(uKeyView),F=normalize(uFillView),R=normalize(uRimView),T=normalize(uTopView);
+    float key=max(0.,dot(N,L)),fill=max(0.,dot(N,F)),rim=max(0.,dot(N,R)),top=max(0.,dot(N,T));
     float gloss=clamp(uGloss,0.,2.);
     vec3 paint=mix(uBase,front.rgb,uAutoColor);
     // Pigmented material, not transparent refractive bubbles. Broad studio
     // diffuse response and soft grazing rim provide shape without glass glints.
-    vec3 body=paint*(.42+.56*key*shadow+.14*rim);
-    body=mix(body,max(body,vec3(.80,.73,.66)),key*.28*shadow);
-    body+=vec3(.72,.82,1.)*rim*.07;
+    // At the default studio settings this reproduces the original liquid look.
+    // Each adjustable light also affects the liquid coating, not just the cars.
+    vec3 ambient=vec3(.42);
+    ambient+=(uFillTint*uLightScale.y-vec3(1.))*.12*(.35+.65*fill);
+    ambient+=(uTopTint*uLightScale.w-vec3(1.))*.10*(.35+.65*top);
+    vec3 body=paint*max(vec3(0.),ambient+.56*key*shadow*uKeyTint*uLightScale.x+.14*rim*uRimTint*uLightScale.z);
+    body=mix(body,max(body,vec3(.80,.73,.66)*uKeyTint),clamp(key*.28*shadow*uLightScale.x,0.,1.));
+    body+=vec3(.72,.82,1.)*rim*.07*uRimTint*uLightScale.z;
     float broad=pow(max(0.,dot(N,normalize(L+V))),12.);
-    body+=vec3(.92,.88,.82)*broad*gloss*.12*shadow;
+    body+=vec3(.92,.88,.82)*broad*gloss*.12*shadow*uKeyTint*uLightScale.x;
     result=mix(bg,body,alpha);
   }
   float vig=1.-uVignette*smoothstep(.25,1.12,length((vUv-.5)*1.48));
@@ -1432,7 +1445,8 @@ function makeLiquidPipeline(g,shared){
     const surfaceScene=new THREE.Scene(),points=new THREE.Points(g,depthMat);points.frustumCulled=false;surfaceScene.add(points);
     const resolve={uSceneColor:U(opaque.texture),uFront:U(front.texture),uNormals:U(normals.texture),uShadowMap:U(null),uLiquidTexel:U(new THREE.Vector2(1/w,1/h)),
       uInvProjection:U(camera.projectionMatrixInverse),uCameraWorld:U(camera.matrixWorld),uShadowMatrix:U(keyLight.shadow.matrix),
-      uKeyView:U(v3()),uRimView:U(v3()),uBase:U(new THREE.Color(EFFECT.color)),uGloss:U(EFFECT.liquidGloss),uAutoColor:U(1),
+      uKeyView:U(v3()),uFillView:U(v3()),uRimView:U(v3()),uTopView:U(v3()),uBase:U(new THREE.Color(EFFECT.color)),uGloss:U(EFFECT.liquidGloss),uAutoColor:U(1),
+      uKeyTint:U(v3(1,1,1)),uFillTint:U(v3(1,1,1)),uRimTint:U(v3(1,1,1)),uTopTint:U(v3(1,1,1)),uLightScale:U(new THREE.Vector4(1,1,1,1)),
       uShadowReady:U(0),uShadowStrength:U(1),uVignette:U(EFFECT.studioVignette)};
     const resolveMat=new THREE.ShaderMaterial({uniforms:resolve,vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
       fragmentShader:LIQUID_RESOLVE_FRAGMENT,depthTest:false,depthWrite:false,toneMapped:false});
@@ -1493,7 +1507,15 @@ function renderShowroom(){
     const u=l.resolve;
     u.uBase.value.copy(effect.lit.uBase.value);u.uAutoColor.value=effect.lit.uAutoColor.value;
     u.uKeyView.value.copy(effect.lit.uKeyDir.value).transformDirection(camera.matrixWorldInverse);
+    u.uFillView.value.copy(effect.lit.uFillDir.value).transformDirection(camera.matrixWorldInverse);
     u.uRimView.value.copy(effect.lit.uRimDir.value).transformDirection(camera.matrixWorldInverse);
+    u.uTopView.value.copy(effect.lit.uTopDir.value).transformDirection(camera.matrixWorldInverse);
+    const lights=[[keyLight,'Key'],[fillLight,'Fill'],[rimLight,'Rim'],[topLight,'Top']];
+    for(const [light,name] of lights){
+      const b=studioDefaultColors[name],c=light.color;
+      u['u'+name+'Tint'].value.set(c.r/Math.max(.01,b.r),c.g/Math.max(.01,b.g),c.b/Math.max(.01,b.b));
+    }
+    u.uLightScale.value.set(EFFECT.studioKey/4,EFFECT.studioFill/.35,EFFECT.studioRim/.35,EFFECT.studioTop/.25);
     u.uGloss.value=EFFECT.liquidGloss;u.uVignette.value=EFFECT.studioVignette;
     if(keyLight.shadow.map){u.uShadowMap.value=keyLight.shadow.map.texture;u.uShadowReady.value=shadows?1:0;}
     u.uShadowStrength.value=EFFECT.shadowStrength;
@@ -1541,6 +1563,7 @@ function buildStudioEnvironment(){
   generator.dispose();tex.dispose();return target;
 }
 const studioMaterials=new Set();
+const studioDefaultColors={Key:new THREE.Color(EFFECT.studioKeyColor),Fill:new THREE.Color(EFFECT.studioFillColor),Rim:new THREE.Color(EFFECT.studioRimColor),Top:new THREE.Color(EFFECT.studioTopColor)};
 function updateStudioLighting(x,z){
   const rig=[[keyLight,-38,40,EFFECT.studioKey],[fillLight,70,12,EFFECT.studioFill],[rimLight,151,33,EFFECT.studioRim],[topLight,12,72,EFFECT.studioTop]];
   for(const [light,az,el,intensity] of rig){const v=studioDirection(az,el).multiplyScalar(22);light.target.position.set(x,1,z);light.position.set(x+v.x,1+v.y,z+v.z);light.intensity=intensity;}
@@ -2011,7 +2034,21 @@ function installParticleControls(){
   $('p-count').value=EFFECT.count;$('p-count').onchange=e=>{EFFECT.count=+e.target.value;effect.g.setDrawRange(0,EFFECT.count);};
   const sliders=[['radius','Cloud radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',0,.040,.001],['speed','Flow speed',0,2,.01],['scrollElasticity','Scroll elasticity',0,2,.05],['circulation','Particle lifetime rate',.05,1.0,.01],
     ['filaments','Filament splitting',0,2.5,.05],['twist','Vortex twist',0,2.5,.05],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01],['collisionPadding','Surface clearance',.04,.40,.01],['liquidSplat','Liquid cohesion',1,3.5,.05],['liquidGloss','Surface sheen',0,2,.05],['studioKey','Studio key',0,4,.05],['studioFill','Studio fill',0,2,.05],['studioRim','Studio rim',0,3,.05],['studioTop','Overhead strip',0,2,.05],['studioExposure','Studio exposure',.4,2,.05],['studioReflections','Reflections',0,2.5,.05],['studioVignette','Vignette',0,.4,.01]];
-  for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(2);};$('p-sliders').append(l);}
+  const studioColorControls={studioKey:keyLight,studioFill:fillLight,studioRim:rimLight,studioTop:topLight};
+  for(const [k,label,min,max,step] of sliders){
+    const l=document.createElement('label'),light=studioColorControls[k];
+    l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(2)}</output>`;
+    const input=l.querySelector('input[type=range]');
+    input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(2);};
+    if(light){
+      l.classList.add('studio-light');
+      const pick=document.createElement('input');
+      pick.type='color';pick.value=EFFECT[k+'Color'];pick.title=label+' color';pick.setAttribute('aria-label',label+' color');
+      pick.oninput=()=>{EFFECT[k+'Color']=pick.value;light.color.set(pick.value);};
+      l.insertBefore(pick,input);
+    }
+    $('p-sliders').append(l);
+  }
   $('p-auto-color').onchange=e=>{EFFECT.autoColor=e.target.checked;};
   $('p-color').oninput=e=>{EFFECT.color=e.target.value;effect.lit.uBase.value.set(EFFECT.color).convertSRGBToLinear();EFFECT.autoColor=false;$('p-auto-color').checked=false;};
   $('p-liquid').checked=EFFECT.liquidSurface;
@@ -2066,7 +2103,7 @@ function installParticleControls(){
       try{scene.environment=buildStudioEnvironment().texture;}
       catch(error){console.warn('Studio HDR generation failed',error);}
       ambientLight = new THREE.AmbientLight(0xe8efff, 0.18); scene.add(ambientLight);
-      const key = new THREE.DirectionalLight(0xfff7ef, EFFECT.studioKey);
+      const key = new THREE.DirectionalLight(EFFECT.studioKeyColor, EFFECT.studioKey);
       key.position.set(12, 18, 10);
       key.castShadow = true;
       key.shadow.mapSize.set(coarseInput?1024:2048,coarseInput?1024:2048);
@@ -2074,13 +2111,13 @@ function installParticleControls(){
       keyLight=key; scene.add(key); scene.add(key.target);
       Object.assign(key.shadow.camera,{left:-15,right:15,top:15,bottom:-15,near:1,far:65});
       key.shadow.camera.updateProjectionMatrix(); key.shadow.bias=-0.00025; key.shadow.normalBias=.025;
-      const fill = new THREE.DirectionalLight(0xdce9ff, EFFECT.studioFill);
+      const fill = new THREE.DirectionalLight(EFFECT.studioFillColor, EFFECT.studioFill);
       fill.position.set(-10, 8, 5);
       fillLight=fill; scene.add(fill); scene.add(fill.target);
-      const rim = new THREE.DirectionalLight(0xe5efff, EFFECT.studioRim);
+      const rim = new THREE.DirectionalLight(EFFECT.studioRimColor, EFFECT.studioRim);
       rim.position.set(-15, 12, -12);
       rimLight=rim; scene.add(rim); scene.add(rim.target);
-      const top = new THREE.DirectionalLight(0xfffbf5, EFFECT.studioTop);
+      const top = new THREE.DirectionalLight(EFFECT.studioTopColor, EFFECT.studioTop);
       top.position.set(0, 25, 0);
       topLight=top; scene.add(top); scene.add(top.target);
       const floor = new THREE.Mesh(
