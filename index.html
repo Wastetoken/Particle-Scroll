@@ -220,7 +220,8 @@ const EFFECT = {
   count: innerWidth < 700 ? 80000 : 180000, radius: .35, turbulence: 2.3,
   curlScale: .70, tail: .019, speed: .57, size: 1.12, attraction: 1,
   shadowStrength: 1, exposure: 1.36, color: '#ffffff', idle: true,
-  autoColor:true, repulse:true, repulseRadius:112, repulseStrength:1.15, repulseRecovery:.20
+  autoColor:true, cursorField:true, cursorRadius:128, cursorPull:1.20,
+  cursorDetract:1.05, cursorDrift:1.0, cursorRecovery:.30
 };
 let effect, keyLight, fillLight, rimLight, topLight, ambientLight, poseAt, particleSpline, displayedProgress = 0;
 const sat = x => Math.max(0, Math.min(1,x));
@@ -309,15 +310,26 @@ function extractCarPaint(model,fallback){
   if(Math.max(result.r,result.g,result.b)<.008)result.setRGB(.008,.008,.008);
   return result;
 }
-const pointer={target:new THREE.Vector2(),smooth:new THREE.Vector2(),inside:false,amount:0,initialized:false};
+const pointer={target:new THREE.Vector2(),smooth:new THREE.Vector2(),
+  velocity:new THREE.Vector2(),previous:new THREE.Vector2(),
+  inside:false,amount:0,initialized:false,clock:0};
+const cursorDeflectors=[
+  {x:.48,y:.13,r:.36,w:1.18,phase:Math.random()*6.283,speed:.83},
+  {x:-.27,y:.53,r:.48,w:.87,phase:Math.random()*6.283,speed:1.17},
+  {x:-.61,y:-.23,r:.43,w:1.02,phase:Math.random()*6.283,speed:.64},
+  {x:.24,y:-.62,r:.30,w:.78,phase:Math.random()*6.283,speed:1.41}
+];
 const pointerRaycaster=new THREE.Raycaster();
-function installPointerRepulsion(){
+function installPointerField(){
   const move=e=>{
     if(e.pointerType==='touch'||e.target.closest?.('#particle-controls, #loader, button, input, select')){
       pointer.inside=false;return;
     }
     pointer.target.set(e.clientX/Math.max(1,innerWidth)*2-1,1-e.clientY/Math.max(1,innerHeight)*2);
-    if(!pointer.initialized){pointer.smooth.copy(pointer.target);pointer.initialized=true;}
+    if(!pointer.initialized||pointer.amount<.002){
+      pointer.smooth.copy(pointer.target);pointer.previous.copy(pointer.target);
+      pointer.velocity.set(0,0);pointer.initialized=true;
+    }
     pointer.inside=true;
   };
   window.addEventListener('pointermove',move,{passive:true});
@@ -325,20 +337,43 @@ function installPointerRepulsion(){
   window.addEventListener('pointerout',e=>{if(!e.relatedTarget)pointer.inside=false;});
   window.addEventListener('blur',()=>{pointer.inside=false;});
 }
-function updatePointerRepulsion(dt,u){
-  const active=EFFECT.repulse&&pointer.inside,fade=active?.065:Math.max(.025,EFFECT.repulseRecovery);
+function updatePointerField(dt,u){
+  const active=EFFECT.cursorField&&pointer.inside;
+  const fade=active?.085:Math.max(.025,EFFECT.cursorRecovery);
   pointer.amount+=(Number(active)-pointer.amount)*(1-Math.exp(-dt/fade));
   if(pointer.amount<.0005&&!active)pointer.amount=0;
-  const damping=1-Math.exp(-dt/.040);
+  const damping=1-Math.exp(-dt/.055);
+  pointer.previous.copy(pointer.smooth);
   pointer.smooth.lerp(pointer.target,damping);
+  // Relative cursor velocity drags the wandering lobes into uneven wakes, without
+  // retaining stale screen-space states when the camera or scroll position changes.
+  const invDt=1/Math.max(.001,dt);
+  const vx=(pointer.smooth.x-pointer.previous.x)*innerWidth*.5/EFFECT.cursorRadius*invDt;
+  const vy=(pointer.smooth.y-pointer.previous.y)*innerHeight*.5/EFFECT.cursorRadius*invDt;
+  pointer.velocity.x+=(vx-pointer.velocity.x)*(1-Math.exp(-dt/.11));
+  pointer.velocity.y+=(vy-pointer.velocity.y)*(1-Math.exp(-dt/.11));
+  pointer.clock+=dt*EFFECT.cursorDrift;
+  const t=pointer.clock;
+  const trailX=THREE.MathUtils.clamp(-pointer.velocity.x*.022,-.23,.23);
+  const trailY=THREE.MathUtils.clamp(-pointer.velocity.y*.022,-.23,.23);
+  for(let n=0;n<cursorDeflectors.length;n++){
+    const d=cursorDeflectors[n],a=t*d.speed+d.phase;
+    // Each lobe has its own wandering path, breathing radius and strength.
+    const x=d.x+.20*Math.sin(a)+.105*Math.sin(a*.63+2.1+n)+trailX*(.45+n*.15);
+    const y=d.y+.17*Math.cos(a*1.29+.8)+.095*Math.sin(a*.71+n)+trailY*(.45+n*.15);
+    const r=d.r*(1+.22*Math.sin(a*.91+1.4));
+    const w=d.w*(.82+.24*Math.cos(a*.82+n*.7));
+    u.uCursorLobes.value[n].set(x,y,r,w);
+  }
   camera.updateMatrixWorld(true);
   pointerRaycaster.setFromCamera(pointer.smooth,camera);
   u.uPointerOrigin.value.copy(pointerRaycaster.ray.origin);
   u.uPointerDir.value.copy(pointerRaycaster.ray.direction);
   u.uPointerAmount.value=pointer.amount;
-  // Angular radius means constant screen pixels however far the particles are from the camera.
-  u.uPointerRadius.value=2*EFFECT.repulseRadius*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/Math.max(1,innerHeight);
-  u.uPointerStrength.value=EFFECT.repulseStrength;
+  u.uPointerRadius.value=2*EFFECT.cursorRadius*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/Math.max(1,innerHeight);
+  u.uPointerStrength.value=EFFECT.cursorPull;
+  u.uCursorDetract.value=EFFECT.cursorDetract;
+  u.uCursorTime.value=t;
 }
 const WRITE = {approach:.035, start:.10, finish:.32, depart:.40, hideStart:.69, hideEnd:.76};
 function writeState(phase, bounds, lastCar=false){
@@ -463,6 +498,8 @@ uniform float uProgress,uTime,uRadius,uCurl,uTurb,uTail,uSize,uAttract,uForm,uWr
 uniform vec3 uTitleCenter,uTitleRight,uTitleUp;
 uniform vec3 uPointerOrigin,uPointerDir;
 uniform float uPointerAmount,uPointerRadius,uPointerStrength,uCarSpacing;
+uniform float uCursorDetract,uCursorTime;
+uniform vec4 uCursorLobes[4];
 varying vec3 vPaint;
 vec3 paintAt(float car){
   float at=clamp(car,0.,7.);
@@ -471,23 +508,49 @@ vec3 paintAt(float car){
   vec3 b=texture2D(uPaint,vec2((min(i+1.,7.)+.5)/8.,.5)).rgb;
   return mix(a,b,f);
 }
-vec3 repel(vec3 p,float seed){
-  if(uPointerAmount<.001||uPointerStrength<.001)return p;
+vec2 turn90(vec2 q){return vec2(-q.y,q.x);}
+vec3 distortCursor(vec3 p,float seed,float form){
+  if(uPointerAmount<.001||max(uPointerStrength,uCursorDetract)<.001)return p;
   vec3 relative=p-uPointerOrigin;
   float along=dot(relative,uPointerDir);
   if(along<=0.)return p;
   vec3 off=relative-uPointerDir*along;
-  float dist=length(off), radius=max(.001,along*uPointerRadius);
-  if(dist>=radius)return p;
+  float radius=max(.001,along*uPointerRadius);
+  if(dot(off,off)>radius*radius*3.61)return p;
   vec3 right=normalize(cross(uPointerDir,vec3(0.,1.,0.))+vec3(.00001,0.,0.));
   vec3 up=cross(right,uPointerDir);
-  vec3 fallback=right*cos(seed*6.283185)+up*sin(seed*6.283185);
-  vec3 radial=dist>.0001?off/dist:fallback;
-  float edge=1.-smoothstep(.22,1.,dist/radius);
-  float push=(radius-dist)*edge*uPointerAmount*uPointerStrength;
-  // Deflect at a tangent as well as outward so the opening has a soft eddy at its rim.
-  vec3 curl=cross(uPointerDir,radial);
-  return p+(radial+curl*.23*sin(seed*6.283185))*push;
+  vec2 q=vec2(dot(off,right),dot(off,up))/radius;
+  float rr=dot(q,q);
+  float envelope=1.-smoothstep(1.05,1.90,sqrt(rr));
+  // Pull toward the actual cursor, but leave gradual shear rather than
+  // collapsing every point onto a mathematically perfect singularity.
+  float pull=(1.-exp(-1.35*uPointerStrength))*.97;
+  vec2 deformation=-q*pull*exp(-rr*.68);
+  deformation+=turn90(q)*(.19*pull*sin(uCursorTime*.76+q.x*1.6-q.y*.9))*exp(-rr*.72);
+  // Four nonuniform, continuously wandering repulsors interrupt the inward
+  // flow. Soft, overlapping elliptical lobes and alternating swirl directions
+  // make folds, stretched tendrils and asymmetric eddies, not cut-out circles.
+  for(int i=0;i<4;i++){
+    vec4 lobe=uCursorLobes[i];
+    vec2 d=q-lobe.xy;
+    float angle=uCursorTime*(.18+float(i)*.09)+float(i)*1.71;
+    vec2 axis=vec2(cos(angle),sin(angle));
+    vec2 across=turn90(axis);
+    float lobeR=max(.12,lobe.z);
+    vec2 ellipse=vec2(dot(d,axis)*.73,dot(d,across)*1.31)/lobeR;
+    float r2=dot(ellipse,ellipse);
+    float influence=exp(-1.55*r2)*lobe.w;
+    float spin=mod(float(i),2.)<.5?1.:-1.;
+    // The source is smooth even at a lobe centre, so no hard hollow boundary.
+    deformation+=(d+turn90(d)*spin*.62)*influence*(uCursorDetract/lobeR)*.86;
+  }
+  // Small coherent depth ripple keeps the warp volumetric and shadow-correct.
+  float lift=sin(q.x*4.3+q.y*2.6-uCursorTime*1.8)*.13*exp(-rr*.9)
+    *min(1.,uCursorDetract+.4*uPointerStrength);
+  float strength=uPointerAmount*envelope*(.91+.18*seed)*(1.-form*.20);
+  float maxLen=.95;
+  deformation*=min(1.,maxLen/max(.0001,length(deformation)));
+  return p+(right*deformation.x+up*deformation.y+uPointerDir*lift)*radius*strength;
 }
 varying vec3 vWorld,vNormal;
 varying float vAlpha,vForm,vSpark;
@@ -536,7 +599,7 @@ void main(){
   vec3 goal=uTitleCenter+uTitleRight*glyph.x*uTitleWidth+uTitleUp*glyph.y*uTitleHeight;
   goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
   p=mix(p,goal,form);
-  p=repel(p,aSeed.y);
+  p=distortCursor(p,aSeed.y,form);
   p.y=max(.045,p.y);
   vPaint=mix(paintAt(-center.z/uCarSpacing),paintAt(uCar),form);
   vWorld=p;
@@ -623,7 +686,9 @@ function createEffect(){
     uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uTime:U(0),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
     uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
     uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),
-    uPointerOrigin:U(v3()),uPointerDir:U(v3(0,0,-1)),uPointerAmount:U(0),uPointerRadius:U(0),uPointerStrength:U(EFFECT.repulseStrength)
+    uPointerOrigin:U(v3()),uPointerDir:U(v3(0,0,-1)),uPointerAmount:U(0),uPointerRadius:U(0),uPointerStrength:U(EFFECT.cursorPull),
+    uCursorDetract:U(EFFECT.cursorDetract),uCursorTime:U(0),
+    uCursorLobes:U(cursorDeflectors.map(d=>new THREE.Vector4(d.x,d.y,d.r,d.w)))
   };
   const lit={...shared,uBase:U(new THREE.Color(EFFECT.color).convertSRGBToLinear()),uAutoColor:U(1),uKeyDir:U(v3()),uFillDir:U(v3()),uRimDir:U(v3()),uTopDir:U(v3()),
     uKeyColor:U(v3()),uFillColor:U(v3()),uRimColor:U(v3()),uTopColor:U(v3()),uAmbientColor:U(v3()),
@@ -687,7 +752,7 @@ function updateEffect(p,dt){
   effect.titleUniforms.uOpacity.value=write.opacity;
   effect.title.visible=phase>=WRITE.start&&write.opacity>.001;
   effect.lit.uAutoColor.value=EFFECT.autoColor?1:0;
-  updatePointerRepulsion(dt,u);
+  updatePointerField(dt,u);
   setLightUniforms();
 }
 function installParticleControls(){
@@ -697,7 +762,7 @@ function installParticleControls(){
   <div id="p-sliders"></div>
   <label>Match vehicle paint <input type="checkbox" id="p-auto-color" checked></label>
   <label>Manual ink color <input type="color" id="p-color" value="${EFFECT.color}"></label>
-  <label>Cursor repulsion <input type="checkbox" id="p-repulse" checked></label>
+  <label>Cursor turbulence <input type="checkbox" id="p-cursor-field" checked></label>
   <label>Cast shadows <input type="checkbox" id="p-shadow" checked></label>
   <label>Idle turbulence <input type="checkbox" id="p-idle" checked></label>
   </div>`;
@@ -705,11 +770,11 @@ function installParticleControls(){
   const $=s=>document.getElementById(s);
   $('p-toggle').onclick=()=>{$('p-panel').hidden=!$('p-panel').hidden;};
   $('p-count').value=EFFECT.count;$('p-count').onchange=e=>{EFFECT.count=+e.target.value;effect.g.setDrawRange(0,EFFECT.count);};
-  const sliders=[['radius','Radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',.004,.040,.001],['speed','Flow speed',0,2,.01],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['repulseRadius','Cursor radius (px)',24,260,1],['repulseStrength','Repulsion strength',0,2.5,.05],['repulseRecovery','Recovery (s)',.03,.80,.01]];
+  const sliders=[['radius','Radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',.004,.040,.001],['speed','Flow speed',0,2,.01],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01]];
   for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(2);};$('p-sliders').append(l);}
   $('p-auto-color').onchange=e=>{EFFECT.autoColor=e.target.checked;};
   $('p-color').oninput=e=>{EFFECT.color=e.target.value;effect.lit.uBase.value.set(EFFECT.color).convertSRGBToLinear();EFFECT.autoColor=false;$('p-auto-color').checked=false;};
-  $('p-repulse').onchange=e=>EFFECT.repulse=e.target.checked;
+  $('p-cursor-field').onchange=e=>EFFECT.cursorField=e.target.checked;
   $('p-shadow').onchange=e=>effect.points.castShadow=e.target.checked;
   $('p-idle').onchange=e=>EFFECT.idle=e.target.checked;
 }
@@ -905,7 +970,7 @@ function installParticleControls(){
           lookY:THREE.MathUtils.lerp(a.lookY,b.lookY,l),
           lookZ:THREE.MathUtils.lerp(a.lookZ,b.lookZ,l)};
       };
-      createEffect(); installParticleControls(); installPointerRepulsion();
+      createEffect(); installParticleControls(); installPointerField();
       let prior=performance.now();
       const initial=poseAt(0);camera.position.set(initial.x,initial.y,initial.z);
       currentLookTarget.set(initial.lookX,initial.lookY,initial.lookZ);camera.lookAt(currentLookTarget);
