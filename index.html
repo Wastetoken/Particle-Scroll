@@ -162,7 +162,7 @@
 
   <script>
     const config = {
-      spacing: 60,
+      spacing: 42,
       targetSize: 8
     };
     const carsData = [{
@@ -383,7 +383,7 @@ function updatePointerField(dt,u){
   u.uCursorDetract.value=EFFECT.cursorDetract;
   u.uCursorTime.value=t;
 }
-const WRITE = {approach:.035, start:.10, finish:.32, depart:.40, hideStart:.69, hideEnd:.76};
+const WRITE = {approach:.12, start:.23, finish:.43, depart:.56, hideStart:.69, hideEnd:.78};
 function writeState(phase, bounds, lastCar=false){
   const t=ease((phase-WRITE.start)/(WRITE.finish-WRITE.start));
   const left=bounds.x-.105,right=bounds.y+.105;
@@ -419,43 +419,51 @@ function titlePose(position,look,aspect){
   // The title surface and every glyph target share the same aspect-correct transform.
   return {center:c,right:basis.right,up:basis.up,width,height:Math.min(width/4,halfH*.45)};
 }
-function routePoint(p){
-  const i=Math.min(carsData.length-1,Math.floor(p*carsData.length));
-  const phase=p*carsData.length-i, car=loadedCars[i], pose=poseAt(p);
+// Each exhibit has a deliberately composed shot; the particle path is
+// authored in the car's world frame, not the orbiting camera's angle.
+const HERO_END=.76;
+let showroomShots=[];
+function heroEnd(i){return i===carsData.length-1?1:HERO_END;}
+function hermite3(a,b,va,vb,t){
+  const t2=t*t,t3=t2*t;
+  return a.clone().multiplyScalar(2*t3-3*t2+1)
+    .addScaledVector(va,t3-2*t2+t).addScaledVector(b,-2*t3+3*t2)
+    .addScaledVector(vb,t3-t2);
+}
+function particleHero(i,phase){
+  const shot=showroomShots[i],u=sat(phase/heroEnd(i));
+  const center=shot.center,half=shot.half;
+  // Far-side silhouette -> roof crest -> foreground sweep -> trailing rear.
+  const angle=3.55+u*5.15;
+  const q=v3(center.x+Math.sin(angle)*(half.x+.8),
+    center.y+.32+(half.y+.68)*Math.sin(u*Math.PI)*.84,
+    center.z+Math.cos(angle)*(half.z+.85));
+  q.y=Math.max(.55,q.y);
+  const p=(i+phase)/carsData.length,pose=poseAt(p);
   const pos=v3(pose.x,pose.y,pose.z),look=v3(pose.lookX,pose.lookY,pose.lookZ);
-  const basis=cameraBasis(pos,look);
-  const center=v3(car.position.x,1.7,car.position.z);
-  const angle=Math.atan2(pos.z-center.z,pos.x-center.x);
-  const dir=i%2===0?1:-1;
-  // A spiral in the orbiting camera's frame: near side -> far side -> near side.
-  const orbitT=sat(phase/.61);
-  const around=angle+dir*(-.95+orbitT*7.05);
-  const rad=4.45+.75*Math.sin(orbitT*6.283+.6);
-  let q=v3(center.x+Math.cos(around)*rad,1.75+1.12*Math.sin(orbitT*3.14159),center.z+Math.sin(around)*rad);
-  if(camera.aspect<.85){
-    const offset=q.clone().sub(center), across=offset.dot(basis.right);
-    q.addScaledVector(basis.right,-across*(1-camera.aspect/.85)*.68);
-  }
-  // Lift over the roof, then dip into the far-side / occluded pass.
-  q.y+=.65*Math.sin(orbitT*6.283);
   const title=titlePose(pos,look,camera.aspect);
   const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1);
   const sweep=title.center.clone().addScaledVector(title.right,write.x*title.width);
   q.lerp(sweep,write.influence);
-  // During travel, keep the head alongside the dollying camera rather than stranding it at the previous car.
-  if(phase>.73){
-    const bridge=pos.clone().addScaledVector(basis.forward,10.5)
-      .addScaledVector(basis.right,dir*Math.min(2.7,3.7*camera.aspect)*Math.cos((phase-.73)/.27*Math.PI))
-      .addScaledVector(basis.up,.25+Math.sin((phase-.73)/.27*Math.PI)*1.15);
-    q.lerp(bridge,ease((phase-.73)/.14));
-    // Blend into the first orbit position of the next car, continuous at segment boundaries.
-    if(i<carsData.length-1 && phase>.90){
-      const nextP=(i+1)/carsData.length;
-      const next=routePoint(nextP+1e-8);
-      q.lerp(next,ease((phase-.90)/.10));
-    }
-  }
   return q;
+}
+function routePoint(p){
+  const i=Math.min(carsData.length-1,Math.floor(p*carsData.length));
+  const phase=p*carsData.length-i,end=heroEnd(i);
+  if(phase<=end||i===carsData.length-1)return particleHero(i,phase);
+  const t=sat((phase-end)/(1-end)),h=.001;
+  const a=particleHero(i,end),b=particleHero(i+1,0);
+  const va=a.clone().sub(particleHero(i,end-h)).multiplyScalar((1-end)/h);
+  const vb=particleHero(i+1,h).sub(b).multiplyScalar((1-end)/h);
+  const path=hermite3(a,b,va,vb,t);
+  // During the track-to-track dolly keep the cloud in the camera's view
+  // rather than rushing to a preselected point while the camera looks away.
+  const pose=poseAt(p),pos=v3(pose.x,pose.y,pose.z),look=v3(pose.lookX,pose.lookY,pose.lookZ);
+  const basis=cameraBasis(pos,look);
+  const bridge=pos.clone().addScaledVector(basis.forward,7.5)
+    .addScaledVector(basis.right,Math.sin(t*Math.PI*2)*Math.min(1.7,1.5*camera.aspect))
+    .addScaledVector(basis.up,.28+Math.sin(t*Math.PI)*.45);
+  return path.lerp(bridge,.88*Math.pow(Math.sin(t*Math.PI),2));
 }
 // Scroll is an input target, not an instantaneous emitter position.
 // Distance is measured in showroom units, with a small virtual distance
@@ -482,7 +490,7 @@ function sampleEmitter(p,out){
 }
 // Symmetric acceleration and braking. Integrate in small time steps so
 // touchpad impulses, reversals and lower frame rates behave consistently.
-function advanceTravel(state,target,dt,maxSpeed=120,accel=320){
+function advanceTravel(state,target,dt,maxSpeed=95,accel=245){
   const n=Math.max(1,Math.ceil(dt/(1/120))),h=dt/n;
   for(let j=0;j<n;j++){
     const error=target-state.distance;
@@ -528,22 +536,24 @@ function updateScrollTravel(raw,dt){
 }
 function rebuildParticleSpline(){
   if(!effect||!poseAt)return;
-  const knots=[];
-  // Uniform time samples preserve alignment with camera keyframes.
-  for(let i=0;i<=768;i++)knots.push(routePoint(i/768));
-  particleSpline=new THREE.CatmullRomCurve3(knots,false,'centripetal');
+  const knots=[],arc=new Float64Array(SAMPLE_COUNT);
+  let prevPoint=null,prevCamera=null,prevDir=null;
+  const virtualStep=115/(SAMPLE_COUNT-1);
   for(let i=0;i<SAMPLE_COUNT;i++){
-    const p=particleSpline.getPoint(i/(SAMPLE_COUNT-1));
-    p.toArray(effect.pathData,i*4);
+    const t=i/(SAMPLE_COUNT-1),point=routePoint(t),pose=poseAt(t);
+    const cp=v3(pose.x,pose.y,pose.z),dir=v3(pose.lookX,pose.lookY,pose.lookZ).sub(cp).normalize();
+    point.toArray(effect.pathData,i*4);
+    if(i%3===0||i===SAMPLE_COUNT-1)knots.push(point.clone());
+    if(i>0){
+      const rotation=Math.acos(Math.max(-1,Math.min(1,dir.dot(prevDir))));
+      // The path clock accounts for camera translation AND turning. This
+      // prevents a short particle segment from accelerating a camera shot.
+      arc[i]=arc[i-1]+Math.hypot(point.distanceTo(prevPoint),cp.distanceTo(prevCamera)*1.12,rotation*40,virtualStep);
+    }
+    prevPoint=point;prevCamera=cp;prevDir=dir;
   }
+  particleSpline=new THREE.CatmullRomCurve3(knots,false,'centripetal');
   effect.pathTex.needsUpdate=true;
-  const arc=new Float64Array(SAMPLE_COUNT),a=effect.pathData;
-  // The virtual metric is equivalent to adding a small timeline dimension.
-  // It prevents rapid camera motion when the particle path briefly stalls.
-  const virtualStep=100/(SAMPLE_COUNT-1);
-  for(let j=1;j<SAMPLE_COUNT;j++){const i=j*4;
-    arc[j]=arc[j-1]+Math.hypot(a[i]-a[i-4],a[i+1]-a[i-3],a[i+2]-a[i-2],virtualStep);
-  }
   travel.arc=arc;travel.length=arc[SAMPLE_COUNT-1];
   travel.distance=pathDistanceAt(displayedProgress);
   travel.headReady=false;
@@ -1624,7 +1634,7 @@ function installParticleControls(){
       document.title="S H O W R O O M // "+String(carsData.length).padStart(2,"0")+" — Particle Edition";
       scene = new THREE.Scene();
       scene.background = new THREE.Color(0xe8e9eb);
-      scene.fog = new THREE.FogExp2(0xe8e9eb, 0.006);
+      scene.fog = new THREE.FogExp2(0xe8e9eb, 0.018);
       camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1000);
       camera.position.set(12 * 0.7, 2.5, 12 * 0.7);
       renderer = new THREE.WebGLRenderer({
@@ -1740,74 +1750,96 @@ function installParticleControls(){
       });
     }
 
+    // The lens stays fixed. Composition is achieved by geometry-aware
+    // dolly distance, elevation and aim, rather than changing focal length.
+    function hermite1(a,b,va,vb,t){const t2=t*t,t3=t2*t;return a*(2*t3-3*t2+1)+va*(t3-2*t2+t)+b*(-2*t3+3*t2)+vb*(t3-t2);}
+    const angleDelta=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
+    const yawOf=d=>Math.atan2(d.z,d.x),pitchOf=d=>Math.asin(THREE.MathUtils.clamp(d.y,-1,1));
+    const SHOT_ANGLES=[[.48,2.44],[.62,2.35],[.40,2.58],[.69,2.47]];
+    function shotFrame(shot,u){
+      const easedAngle=u+.055*Math.sin(u*Math.PI*2);
+      const angle=THREE.MathUtils.lerp(shot.start,shot.end,easedAngle);
+      const elevation=shot.elevation+.085*Math.sin(Math.PI*u);
+      const outward=v3(Math.sin(angle)*Math.cos(elevation),Math.sin(elevation),Math.cos(angle)*Math.cos(elevation));
+      const forward=outward.clone().negate(),right=forward.clone().cross(v3(0,1,0)).normalize(),up=right.clone().cross(forward).normalize();
+      return {outward,forward,right,up};
+    }
+    function fitShot(shot,u){
+      const f=shotFrame(shot,u),tanV=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),tanH=tanV*camera.aspect;
+      let distance=7.4;
+      for(const q of shot.corners){
+        const depth=q.dot(f.forward);
+        distance=Math.max(distance,Math.abs(q.dot(f.right))/(tanH*.73)-depth,
+          Math.abs(q.dot(f.up))/(tanV*.61)-depth);
+      }
+      return distance*1.065;
+    }
+    function shotPose(i,u){
+      u=sat(u);
+      const shot=showroomShots[i],f=shotFrame(shot,u);
+      const q=u*(shot.distances.length-1),j=Math.min(shot.distances.length-2,Math.floor(q));
+      const radius=THREE.MathUtils.lerp(shot.distances[j],shot.distances[j+1],q-j);
+      // A small, smooth dolly near the title beat; the framing reserve keeps
+      // the vehicle legible instead of clipping its front or rear.
+      const distance=Math.max(fitShot(shot,u),radius*(1.035-.035*Math.sin(Math.PI*u)));
+      const pos=shot.center.clone().addScaledVector(f.outward,distance);
+      const tanV=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),tanH=tanV*camera.aspect;
+      const horizontal=camera.aspect<.85?0:.115,vertical=.115;
+      const look=shot.center.clone().addScaledVector(f.right,-distance*tanH*horizontal)
+        .addScaledVector(f.up,-distance*tanV*vertical);
+      return {pos,dir:look.clone().sub(pos).normalize(),focus:look.distanceTo(pos)};
+    }
     function buildCameraPath(){
-      const radius = Math.max(12,Math.min(19,12 / Math.max(.63,camera.aspect)));
-      const baseHeight = 2.5;
-      const keyframes = [];
-      const firstCar = loadedCars[0];
-      keyframes.push({
-        progress: 0,
-        x: firstCar.position.x + radius * 0.7,
-        y: baseHeight,
-        z: firstCar.position.z + radius * 0.7,
-        lookX: firstCar.position.x,
-        lookY: 1.5,
-        lookZ: firstCar.position.z
+      showroomShots=loadedCars.map((car,i)=>{
+        const bounds=new THREE.Box3().setFromObject(car);
+        const center=bounds.isEmpty()?car.position.clone().add(v3(0,1.05,0)):bounds.getCenter(v3());
+        const half=bounds.isEmpty()?v3(1.65,1.05,4):bounds.getSize(v3()).multiplyScalar(.5);
+        const corners=[];
+        for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])corners.push(v3(x*half.x,y*half.y,z*half.z));
+        const angles=SHOT_ANGLES[i%SHOT_ANGLES.length];
+        const shot={center,half,corners,start:angles[0],end:angles[1],elevation:.10+(i%3)*.018,distances:[]};
+        const samples=65;
+        const raw=Array.from({length:samples},(_,j)=>fitShot(shot,j/(samples-1)));
+        shot.distances=raw.map((v,j)=>{
+          let sum=0,weight=0;
+          for(let k=-3;k<=3;k++){const w=4-Math.abs(k);sum+=raw[Math.max(0,Math.min(samples-1,j+k))]*w;weight+=w;}
+          return Math.max(v,sum/weight);
+        });
+        return shot;
       });
-      loadedCars.forEach((car, i) => {
-        const dir = i % 2 === 0 ? 1 : -1;
-        const carZ = car.position.z;
-        const carX = car.position.x;
-        const segmentStart = i / carsData.length;
-        const segmentLen = 1 / carsData.length;
-        const orbitSteps = 6;
-        for (let s = 0; s <= orbitSteps; s++) {
-          const t = s / orbitSteps;
-          const angle = t * Math.PI * 1.5 * dir;
-          const startAngle = dir > 0 ? 0.4 : Math.PI - 0.4;
-          const actualAngle = startAngle + angle;
-          if (i === 0 && s === 0) continue;
-          keyframes.push({
-            progress: segmentStart + t * segmentLen * 0.75,
-            x: carX + Math.cos(actualAngle) * radius,
-            y: baseHeight + Math.sin(t * Math.PI) * 0.6,
-            z: carZ + Math.sin(actualAngle) * radius,
-            lookX: carX,
-            lookY: 1.5,
-            lookZ: carZ
-          });
+      const transfers=[],h=.001;
+      for(let i=0;i<showroomShots.length-1;i++){
+        const a=shotPose(i,1),b=shotPose(i+1,0),aPrev=shotPose(i,1-h),bNext=shotPose(i+1,h);
+        const factorA=(1-HERO_END)/(heroEnd(i)*h),factorB=(1-HERO_END)/(heroEnd(i+1)*h);
+        const yawA=yawOf(a.dir),yawB=yawA+angleDelta(yawA,yawOf(b.dir));
+        const pitchA=pitchOf(a.dir),pitchB=pitchOf(b.dir);
+        transfers.push({a,b,
+          va:a.pos.clone().sub(aPrev.pos).multiplyScalar(factorA),
+          vb:bNext.pos.clone().sub(b.pos).multiplyScalar(factorB),
+          yawA,yawB,pitchA,pitchB,
+          yawVa:angleDelta(yawOf(aPrev.dir),yawA)*factorA,
+          yawVb:angleDelta(yawOf(b.dir),yawOf(bNext.dir))*factorB,
+          pitchVa:(pitchA-pitchOf(aPrev.dir))*factorA,
+          pitchVb:(pitchOf(bNext.dir)-pitchB)*factorB});
+      }
+      poseAt=function(progress){
+        const n=carsData.length,p=sat(progress)*n,i=Math.min(n-1,Math.floor(p)),phase=p-i,end=heroEnd(i);
+        let frame;
+        if(phase<=end||i===n-1){
+          frame=shotPose(i,phase/end);
+        }else{
+          const t=sat((phase-end)/(1-end)),q=transfers[i];
+          // Continuous camera velocity and continuous view direction at both
+          // ends; no cut to the next car while still beside the previous one.
+          const yaw=hermite1(q.yawA,q.yawB,q.yawVa,q.yawVb,t);
+          const pitch=hermite1(q.pitchA,q.pitchB,q.pitchVa,q.pitchVb,t);
+          const c=Math.cos(pitch);
+          frame={pos:hermite3(q.a.pos,q.b.pos,q.va,q.vb,t),
+            dir:v3(Math.cos(yaw)*c,Math.sin(pitch),Math.sin(yaw)*c),
+            focus:THREE.MathUtils.lerp(q.a.focus,q.b.focus,t)};
         }
-        if (i < loadedCars.length - 1) {
-          const nextCar = loadedCars[i + 1];
-          const nextDir = (i + 1) % 2 === 0 ? 1 : -1;
-          keyframes.push({
-            progress: segmentStart + segmentLen * 0.85,
-            x: carX + nextDir * radius * 0.5,
-            y: baseHeight + 0.8,
-            z: (carZ + nextCar.position.z) / 2,
-            lookX: nextCar.position.x,
-            lookY: 1.5,
-            lookZ: nextCar.position.z
-          });
-        }
-      });
-      keyframes.sort((a, b) => a.progress - b.progress);
-
-      // Centripetal Catmull–Rom through the original camera positions; same orbit timing,
-      // but continuously varying tangents rather than repeated stop/start easing.
-      const cameraCurve = new THREE.CatmullRomCurve3(
-        keyframes.map(k=>v3(k.x,k.y,k.z)),false,'centripetal'
-      );
-      poseAt = function(progress) {
-        progress=sat(progress); let i=0;
-        while(i<keyframes.length-2 && keyframes[i+1].progress<progress)i++;
-        const a=keyframes[i],b=keyframes[i+1],span=b.progress-a.progress;
-        const t=span>0?sat((progress-a.progress)/span):0;
-        const pos=cameraCurve.getPoint((i+t)/(keyframes.length-1));
-        const l=ease(t);
-        return {x:pos.x,y:pos.y,z:pos.z,lookX:THREE.MathUtils.lerp(a.lookX,b.lookX,l),
-          lookY:THREE.MathUtils.lerp(a.lookY,b.lookY,l),
-          lookZ:THREE.MathUtils.lerp(a.lookZ,b.lookZ,l)};
+        const look=frame.pos.clone().addScaledVector(frame.dir,frame.focus);
+        return {x:frame.pos.x,y:frame.pos.y,z:frame.pos.z,lookX:look.x,lookY:look.y,lookZ:look.z};
       };
     }
 
