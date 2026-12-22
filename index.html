@@ -228,7 +228,7 @@ const EFFECT = {
   studioKeyColor:'#fff7ef',studioFillColor:'#dce9ff',studioRimColor:'#e5efff',studioTopColor:'#fffbf5',
   studioExposure:.45, studioReflections:.35, studioVignette:.40,
   shadowStrength:1.00, exposure:1.48, color:'#ffffff', idle:true,
-  autoColor:true, cursorField:true, cursorRadius:24, cursorPull:0.00,
+  autoColor:true,wristColor:'#ffffff',wristAutoColor:true, cursorField:true, cursorRadius:24, cursorPull:0.00,
   cursorDetract:0.00, cursorDrift:0.00, cursorRecovery:.30,
   scrollElasticity:2.00
 };
@@ -777,6 +777,7 @@ ${COLLISION_GLSL}
 uniform float uCursorDetract,uCursorTime;
 uniform vec4 uCursorLobes[4];
 varying vec3 vPaint;
+varying float vEmitterMix;
 vec3 paintAt(float car){
   float at=clamp(car,0.,7.);
   float i=floor(at), f=smoothstep(.28,.72,fract(at));
@@ -965,6 +966,8 @@ void main(){
   vec3 pigment=paintAt(-p.z/uCarSpacing);
   pigment=mix(pigment*.72,min(vec3(1.),pigment*1.18+vec3(.025)),smoothstep(.15,.85,aSeed.w));
   vPaint=mix(pigment,paintAt(uCar),form);
+  // Fraction of the wrist source in this parcel, fading naturally into the wake.
+  vEmitterMix=clamp(max(isHand,isWrist)*(1.-form),0.,1.);
   vWorld=p;
   vNormal=normalize(mix(mix(normalize(local+vec3(.0001)),handNormal,isHand),normalize(cross(uTitleRight,uTitleUp)),form));
   vForm=form;vSpark=pow(aSeed.z,9.);
@@ -1266,9 +1269,10 @@ function stepReferenceSimulation(dt){
 const PARTICLE_FRAGMENT = `
 #include <common>
 #include <packing>
-uniform vec3 uBase,uKeyDir,uFillDir,uRimDir,uTopDir,uCamera;
-uniform float uAutoColor;
+uniform vec3 uBase,uWristBase,uKeyDir,uFillDir,uRimDir,uTopDir,uCamera;
+uniform float uAutoColor,uWristAutoColor;
 varying vec3 vPaint;
+varying float vEmitterMix;
 uniform vec3 uKeyColor,uFillColor,uRimColor,uTopColor,uAmbientColor;
 uniform mat4 uShadowMatrix;
 uniform sampler2D uShadowMap;
@@ -1294,7 +1298,8 @@ void main(){
   illum+=uFillColor*(.12+.88*max(0.,dot(normal,uFillDir)));
   illum+=uRimColor*pow(max(0.,dot(normal,uRimDir)),1.5)+uTopColor*max(0.,dot(normal,uTopDir))*.45;
   float rim=pow(1.-abs(dot(normal,view)),2.);
-  vec3 rgb=mix(uBase,vPaint,uAutoColor)*illum*uExposure+vec3(.12)*rim+vSpark*.12;
+  vec3 ink=mix(mix(uBase,vPaint,uAutoColor),mix(uWristBase,vPaint,uWristAutoColor),vEmitterMix);
+  vec3 rgb=ink*illum*uExposure+vec3(.12)*rim+vSpark*.12;
   rgb=mix(rgb,vec3(.07),vForm*.78);
   float edge=1.-smoothstep(.42,1.,r2);
   gl_FragColor=vec4(rgb,edge*vAlpha);
@@ -1337,6 +1342,7 @@ uniform sampler2D uFront,uOpaqueDepth;
 uniform vec2 uBufferSize;
 uniform float uNear,uFar;
 varying float vAlpha,vViewDepth,vLiquidRadius;
+varying float vEmitterMix;
 float sceneViewDepth(float z){return uNear*uFar/(uFar-(uFar-uNear)*z);}
 void main(){
   vec2 q=gl_PointCoord*2.-1.;float rr=dot(q,q);
@@ -1353,7 +1359,9 @@ void main(){
   float overlap=max(0.,thickness-depthGap*.60);
   if(overlap<=.0001)discard;
   float weight=vAlpha*overlap/max(.004,vLiquidRadius);
-  gl_FragColor=vec4(q.x*weight,-q.y*weight,weight,1.);
+  // Alpha stores the wrist-source density. B stores total liquid density.
+  // Additive accumulation makes the ratio independent of particle ordering.
+  gl_FragColor=vec4(q.x*weight,-q.y*weight,weight,vEmitterMix*weight);
 }
 `;
 const LIQUID_RESOLVE_FRAGMENT=`
@@ -1362,10 +1370,10 @@ const LIQUID_RESOLVE_FRAGMENT=`
 uniform sampler2D uSceneColor,uFront,uNormals,uShadowMap;
 uniform vec2 uLiquidTexel;
 uniform mat4 uInvProjection,uCameraWorld,uShadowMatrix;
-uniform vec3 uKeyView,uFillView,uRimView,uTopView,uBase;
+uniform vec3 uKeyView,uFillView,uRimView,uTopView,uBase,uWristBase;
 uniform vec3 uKeyTint,uFillTint,uRimTint,uTopTint;
 uniform vec4 uLightScale;
-uniform float uGloss,uAutoColor,uShadowReady,uShadowStrength,uVignette;
+uniform float uGloss,uAutoColor,uWristAutoColor,uShadowReady,uShadowStrength,uVignette;
 varying vec2 vUv;
 float sampleShadow(vec3 p){
   if(uShadowReady<.5)return 1.;
@@ -1400,7 +1408,10 @@ void main(){
     vec3 L=normalize(uKeyView),F=normalize(uFillView),R=normalize(uRimView),T=normalize(uTopView);
     float key=max(0.,dot(N,L)),fill=max(0.,dot(N,F)),rim=max(0.,dot(N,R)),top=max(0.,dot(N,T));
     float gloss=clamp(uGloss,0.,2.);
-    vec3 paint=mix(uBase,front.rgb,uAutoColor);
+    float wristFraction=clamp(merged.w/max(.001,merged.z),0.,1.);
+    vec3 mainInk=mix(uBase,front.rgb,uAutoColor);
+    vec3 wristInk=mix(uWristBase,front.rgb,uWristAutoColor);
+    vec3 paint=mix(mainInk,wristInk,wristFraction);
     // Pigmented material, not transparent refractive bubbles. Broad studio
     // diffuse response and soft grazing rim provide shape without glass glints.
     // At the default studio settings this reproduces the original liquid look.
@@ -1445,7 +1456,7 @@ function makeLiquidPipeline(g,shared){
     const surfaceScene=new THREE.Scene(),points=new THREE.Points(g,depthMat);points.frustumCulled=false;surfaceScene.add(points);
     const resolve={uSceneColor:U(opaque.texture),uFront:U(front.texture),uNormals:U(normals.texture),uShadowMap:U(null),uLiquidTexel:U(new THREE.Vector2(1/w,1/h)),
       uInvProjection:U(camera.projectionMatrixInverse),uCameraWorld:U(camera.matrixWorld),uShadowMatrix:U(keyLight.shadow.matrix),
-      uKeyView:U(v3()),uFillView:U(v3()),uRimView:U(v3()),uTopView:U(v3()),uBase:U(new THREE.Color(EFFECT.color)),uGloss:U(EFFECT.liquidGloss),uAutoColor:U(1),
+      uKeyView:U(v3()),uFillView:U(v3()),uRimView:U(v3()),uTopView:U(v3()),uBase:U(new THREE.Color(EFFECT.color).convertSRGBToLinear()),uWristBase:U(new THREE.Color(EFFECT.wristColor).convertSRGBToLinear()),uGloss:U(EFFECT.liquidGloss),uAutoColor:U(1),uWristAutoColor:U(1),
       uKeyTint:U(v3(1,1,1)),uFillTint:U(v3(1,1,1)),uRimTint:U(v3(1,1,1)),uTopTint:U(v3(1,1,1)),uLightScale:U(new THREE.Vector4(1,1,1,1)),
       uShadowReady:U(0),uShadowStrength:U(1),uVignette:U(EFFECT.studioVignette)};
     const resolveMat=new THREE.ShaderMaterial({uniforms:resolve,vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
@@ -1506,6 +1517,7 @@ function renderShowroom(){
     l.points.material=l.normalMat;renderer.setRenderTarget(l.normals);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);
     const u=l.resolve;
     u.uBase.value.copy(effect.lit.uBase.value);u.uAutoColor.value=effect.lit.uAutoColor.value;
+    u.uWristBase.value.copy(effect.lit.uWristBase.value);u.uWristAutoColor.value=effect.lit.uWristAutoColor.value;
     u.uKeyView.value.copy(effect.lit.uKeyDir.value).transformDirection(camera.matrixWorldInverse);
     u.uFillView.value.copy(effect.lit.uFillDir.value).transformDirection(camera.matrixWorldInverse);
     u.uRimView.value.copy(effect.lit.uRimDir.value).transformDirection(camera.matrixWorldInverse);
@@ -1864,7 +1876,7 @@ function createEffect(){
     uCursorDetract:U(EFFECT.cursorDetract),uCursorTime:U(0),
     uCursorLobes:U(cursorDeflectors.map(d=>new THREE.Vector4(d.x,d.y,d.r,d.w)))
   };
-  const lit={...shared,uBase:U(new THREE.Color(EFFECT.color).convertSRGBToLinear()),uAutoColor:U(1),uKeyDir:U(v3()),uFillDir:U(v3()),uRimDir:U(v3()),uTopDir:U(v3()),
+  const lit={...shared,uBase:U(new THREE.Color(EFFECT.color).convertSRGBToLinear()),uWristBase:U(new THREE.Color(EFFECT.wristColor).convertSRGBToLinear()),uAutoColor:U(1),uWristAutoColor:U(1),uKeyDir:U(v3()),uFillDir:U(v3()),uRimDir:U(v3()),uTopDir:U(v3()),
     uKeyColor:U(v3()),uFillColor:U(v3()),uRimColor:U(v3()),uTopColor:U(v3()),uAmbientColor:U(v3()),
     uCamera:U(v3()),uShadowMatrix:U(keyLight.shadow.matrix),uShadowMap:U(null),uShadowReady:U(0),
     uShadowStrength:U(EFFECT.shadowStrength),uExposure:U(EFFECT.exposure),uShadowTexel:U(new THREE.Vector2(1/2048,1/2048))};
@@ -2002,6 +2014,7 @@ function updateEffect(p,dt){
   effect.titleUniforms.uOpacity.value=write.opacity;
   effect.title.visible=phase>=WRITE.start&&write.opacity>.001;
   effect.lit.uAutoColor.value=EFFECT.autoColor?1:0;
+  effect.lit.uWristAutoColor.value=EFFECT.wristAutoColor?1:0;
   updateIdleTrack(dt,u);
   updateFaceFrame(p,dt,u);
   updateHand(dt,u);
@@ -2018,8 +2031,10 @@ function installParticleControls(){
   <label>Hand size <input type="range" id="hand-size" min="1.1" max="4" value="2.35" step=".05"></label>
   <label>Count <select id="p-count"><option value="40000">40k</option><option value="80000">80k</option><option value="128000">128k</option><option value="180000">180k</option><option value="252000">252k</option></select></label>
   <div id="p-sliders"></div>
-  <label>Match vehicle paint <input type="checkbox" id="p-auto-color" checked></label>
-  <label>Manual ink color <input type="color" id="p-color" value="${EFFECT.color}"></label>
+  <label>Main matches car <input type="checkbox" id="p-auto-color" checked></label>
+  <label>Main emitter color <input type="color" id="p-color" value="${EFFECT.color}"></label>
+  <label>Wrist matches car <input type="checkbox" id="p-wrist-auto" checked></label>
+  <label>Wrist emitter color <input type="color" id="p-wrist-color" value="${EFFECT.wristColor}"></label>
   <label>Reference curl simulation <input type="checkbox" id="p-reference-flow" checked></label>
   <label>Car collision <input type="checkbox" id="p-car-collision" checked></label>
   <label>Liquid surface <input type="checkbox" id="p-liquid" checked></label>
@@ -2051,6 +2066,8 @@ function installParticleControls(){
   }
   $('p-auto-color').onchange=e=>{EFFECT.autoColor=e.target.checked;};
   $('p-color').oninput=e=>{EFFECT.color=e.target.value;effect.lit.uBase.value.set(EFFECT.color).convertSRGBToLinear();EFFECT.autoColor=false;$('p-auto-color').checked=false;};
+  $('p-wrist-auto').onchange=e=>{EFFECT.wristAutoColor=e.target.checked;};
+  $('p-wrist-color').oninput=e=>{EFFECT.wristColor=e.target.value;effect.lit.uWristBase.value.set(EFFECT.wristColor).convertSRGBToLinear();EFFECT.wristAutoColor=false;$('p-wrist-auto').checked=false;};
   $('p-liquid').checked=EFFECT.liquidSurface;
   $('p-liquid').disabled=!effect.liquid;
   $('p-liquid').onchange=e=>EFFECT.liquidSurface=e.target.checked&&!!effect.liquid;
