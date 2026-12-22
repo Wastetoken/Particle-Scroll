@@ -219,7 +219,7 @@
 const EFFECT = {
   count: innerWidth < 700 ? 80000 : 180000, radius: .35, turbulence: 2.3,
   curlScale: .70, tail: .019, speed: .57, size: 1.12, attraction: 1,
-  circulation:.42, filaments:1.10, twist:.95, referenceFlow:true,
+  circulation:.42, filaments:1.10, twist:.95, referenceFlow:true, carCollision:true, collisionPadding:.13, liquidSurface:true, liquidGloss:1.0, liquidSplat:2.15, studioKey:2.15, studioFill:.72, studioRim:1.38, studioTop:.78, studioExposure:1.05, studioReflections:1.15, studioVignette:.13,
   shadowStrength: 1, exposure: 1.36, color: '#ffffff', idle: true,
   autoColor:true, cursorField:true, cursorRadius:128, cursorPull:1.20,
   cursorDetract:1.05, cursorDrift:1.0, cursorRecovery:.30
@@ -490,6 +490,144 @@ function createGlyphs(){
 }
 // Analytic divergence-free field at several scales; coherent rolling vortices instead of unrelated random offsets.
 // All particle positions are a function of progress, particle seed, and optional continuous eddy time.
+// Collision fields are generated once from each loaded car's geometry,
+// using six orthographic depth captures and a signed Euclidean distance transform.
+// The resulting visual hull is conservative; it does not pretend to resolve tiny cavities.
+const COLLISION_N=40, COLLISION_RANGE=1.8;
+function edtLine(input,output,n,sites,breaks){
+  let k=0;sites[0]=0;breaks[0]=-1e20;breaks[1]=1e20;
+  for(let q=1;q<n;q++){
+    let t;
+    do{
+      const v=sites[k];t=((input[q]+q*q)-(input[v]+v*v))/(2*(q-v));
+      if(t<=breaks[k])k--;else break;
+    }while(k>=0);
+    if(k<0){k=0;sites[0]=q;breaks[0]=-1e20;breaks[1]=1e20;}
+    else{++k;sites[k]=q;breaks[k]=t;breaks[k+1]=1e20;}
+  }
+  k=0;
+  for(let q=0;q<n;q++){while(breaks[k+1]<q)k++;const d=q-sites[k];output[q]=d*d+input[sites[k]];}
+}
+function euclideanDistance3D(inside,target){
+  const N=COLLISION_N,NN=N*N,dist=new Float32Array(N*NN);
+  for(let i=0;i<dist.length;i++)dist[i]=inside[i]===target?0:1e8;
+  const input=new Float64Array(N),output=new Float64Array(N),sites=new Int32Array(N),breaks=new Float64Array(N+1);
+  for(let axis=0;axis<3;axis++){
+    const stride=axis===0?1:axis===1?N:NN;
+    for(let u=0;u<N;u++)for(let v=0;v<N;v++){
+      const base=axis===0?u*N+v*NN:axis===1?u+v*NN:u+v*N;
+      for(let q=0;q<N;q++)input[q]=dist[base+q*stride];
+      edtLine(input,output,N,sites,breaks);
+      for(let q=0;q<N;q++)dist[base+q*stride]=output[q];
+    }
+  }
+  return dist;
+}
+function captureCollisionDepth(group,center,half,axis,sign,target,captureScene){
+  const R=target.width, direction=v3();direction.setComponent(axis,sign);
+  const cam=new THREE.OrthographicCamera(-half,half,half,-half,.01,half*4+.02);
+  cam.position.copy(center).addScaledVector(direction,half*2);
+  cam.up.set(0,axis===1?0:1,axis===1?1:0);
+  cam.lookAt(center);cam.updateMatrixWorld(true);cam.updateProjectionMatrix();
+  renderer.setRenderTarget(target);renderer.clear(true,true,true);renderer.render(captureScene,cam);
+  const rgba=new Uint8Array(R*R*4);renderer.readRenderTargetPixels(target,0,0,R,R,rgba);
+  const depth=new Float32Array(R*R);
+  for(let j=0;j<depth.length;j++){
+    const i=j*4;
+    depth[j]=(rgba[i]/16777216+rgba[i+1]/65536+rgba[i+2]/256+rgba[i+3])/256;
+  }
+  // Dilate only by a single capture pixel to close tiny raster cracks.
+  const closed=depth.slice();
+  for(let y=1;y<R-1;y++)for(let x=1;x<R-1;x++){
+    const j=y*R+x;
+    if(depth[j]>.9999){const d=Math.min(depth[j-1],depth[j+1],depth[j-R],depth[j+R]);if(d<.9999)closed[j]=d;}
+  }
+  const right=v3().setFromMatrixColumn(cam.matrixWorld,0),up=v3().setFromMatrixColumn(cam.matrixWorld,1);
+  return {depth:closed, right,up,direction,half,R,near:cam.near,far:cam.far};
+}
+function buildCarCollisionAtlas(){
+  const N=COLLISION_N,W=N*carsData.length,H=N*N,atlas=new Uint8Array(W*H*4),meta=new Float32Array(carsData.length*4);
+  const oldRT=renderer.getRenderTarget(),oldClear=renderer.getClearColor(new THREE.Color()).clone(),oldAlpha=renderer.getClearAlpha();
+  const oldAuto=renderer.autoClear,oldShadows=renderer.shadowMap.enabled;
+  const target=new THREE.WebGLRenderTarget(96,96,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false});
+  const captureScene=new THREE.Scene();
+  const depthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking,side:THREE.DoubleSide});
+  captureScene.overrideMaterial=depthMaterial;
+  try{
+    renderer.autoClear=true;renderer.shadowMap.enabled=false;renderer.setClearColor(0xffffff,1);
+    for(let i=0;i<loadedCars.length;i++){
+      const group=loadedCars[i],box=new THREE.Box3().setFromObject(group);
+      if(box.isEmpty())continue;
+      const center=box.getCenter(v3()),size=box.getSize(v3());
+      const half=Math.max(size.x,size.y,size.z)*.5+.65,step=2*half/N;
+      // Reparent only during capture; its absolute showroom coordinates do not change.
+      scene.remove(group);captureScene.add(group);
+      let captures=[];
+      try{for(let axis=0;axis<3;axis++)for(const sign of [-1,1])captures.push(captureCollisionDepth(group,center,half,axis,sign,target,captureScene));}
+      finally{captureScene.remove(group);scene.add(group);}
+      const occ=new Uint8Array(N*N*N);let occupied=0;
+      const q=v3();
+      for(let z=0;z<N;z++)for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+        q.set((x+.5)*step-half,(y+.5)*step-half,(z+.5)*step-half);
+        let solid=true;
+        for(const view of captures){
+          const u=Math.floor((q.dot(view.right)/half*.5+.5)*view.R);
+          const v=Math.floor((q.dot(view.up)/half*.5+.5)*view.R);
+          if(u<0||v<0||u>=view.R||v>=view.R){solid=false;break;}
+          const nearHit=view.depth[v*view.R+u],d=(half*2-q.dot(view.direction)-view.near)/(view.far-view.near);
+          if(nearHit>.9999||d<nearHit-step*.32/(view.far-view.near)){solid=false;break;}
+        }
+        if(solid){occ[x+y*N+z*N*N]=1;occupied++;}
+      }
+      if(!occupied)continue;
+      const toSolid=euclideanDistance3D(occ,1),toAir=euclideanDistance3D(occ,0),sdf=new Float32Array(occ.length);
+      for(let j=0;j<sdf.length;j++)sdf[j]=(occ[j]?-1:1)*Math.max(0,Math.sqrt(occ[j]?toAir[j]:toSolid[j])-.5)*step;
+      function val(x,y,z){return sdf[Math.max(0,Math.min(N-1,x))+N*Math.max(0,Math.min(N-1,y))+N*N*Math.max(0,Math.min(N-1,z))];}
+      for(let z=0;z<N;z++)for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+        const nx=val(x+1,y,z)-val(x-1,y,z),ny=val(x,y+1,z)-val(x,y-1,z),nz=val(x,y,z+1)-val(x,y,z-1);
+        const l=Math.max(.00001,Math.hypot(nx,ny,nz)),off=((z*N+y)*W+i*N+x)*4;
+        atlas[off]=Math.round(127.5+127.5*nx/l);atlas[off+1]=Math.round(127.5+127.5*ny/l);atlas[off+2]=Math.round(127.5+127.5*nz/l);
+        atlas[off+3]=Math.round(255*(.5+.5*Math.max(-1,Math.min(1,val(x,y,z)/COLLISION_RANGE))));
+      }
+      meta.set([center.x,center.y,center.z,step],i*4);
+    }
+  }finally{
+    renderer.setRenderTarget(oldRT);renderer.setClearColor(oldClear,oldAlpha);renderer.autoClear=oldAuto;renderer.shadowMap.enabled=oldShadows;
+    depthMaterial.dispose();target.dispose();
+  }
+  const tex=new THREE.DataTexture(atlas,W,H,THREE.RGBAFormat,THREE.UnsignedByteType);
+  tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.generateMipmaps=false;tex.needsUpdate=true;
+  const bounds=particleDataTexture(meta,carsData.length,1);
+  return {texture:tex,bounds,valid:meta.filter((v,i)=>i%4===3&&v>0).length};
+}
+const COLLISION_GLSL=`
+uniform sampler2D uCollisionAtlas,uCollisionBounds;
+uniform float uCollisionEnabled,uCollisionPadding,uCarSpacing;
+vec4 carDistance(vec3 p){
+  float i=clamp(floor(-p.z/uCarSpacing+.5),0.,7.);
+  vec4 bounds=texture2D(uCollisionBounds,vec2((i+.5)/8.,.5));
+  if(bounds.w<.001)return vec4(0.,1.,0.,2.);
+  vec3 q=(p-bounds.xyz)/bounds.w+19.5;
+  if(any(lessThan(q,vec3(0.)))||any(greaterThan(q,vec3(39.))))return vec4(0.,1.,0.,2.);
+  float z=floor(q.z);
+  vec2 uv=vec2((i*40.+q.x+.5)/320.,(z*40.+q.y+.5)/1600.);
+  vec2 uv2=vec2(uv.x,(min(39.,z+1.)*40.+q.y+.5)/1600.);
+  vec4 a=texture2D(uCollisionAtlas,uv),b=texture2D(uCollisionAtlas,uv2);
+  vec4 f=mix(a,b,fract(q.z));
+  vec3 n=f.xyz*2.-1.;
+  if(length(n)<.04)n=vec3(0.,1.,0.);
+  return vec4(normalize(n),(f.w*2.-1.)*1.8);
+}
+vec3 projectCarCollision(vec3 p){
+  if(uCollisionEnabled<.5)return p;
+  // Surface projection preserves tangential flow; run twice for curved corners.
+  for(int k=0;k<2;k++){
+    vec4 hit=carDistance(p);
+    if(hit.w<uCollisionPadding)p+=hit.xyz*(uCollisionPadding-hit.w+.012);
+  }
+  return p;
+}
+`;
 const PARTICLE_VERTEX = `
 attribute vec4 aSeed;
 attribute vec3 aSphere;
@@ -497,10 +635,12 @@ attribute float aIndex;
 uniform sampler2D uPath,uGlyph,uPaint;
 uniform float uProgress,uTime,uRadius,uCurl,uTurb,uTail,uSize,uAttract,uForm,uWrite,uCar,uTitleWidth,uTitleHeight,uPxScale,uShadowPass;
 uniform vec3 uTitleCenter,uTitleRight,uTitleUp;
-uniform float uFlowClock,uFilaments,uTwist,uUseSimulation;
+uniform float uFlowClock,uFilaments,uTwist,uUseSimulation,uPointLimit,uLiquidRadiusScale;
+varying float vViewDepth,vLiquidRadius;
 uniform sampler2D uSimState;
 uniform vec3 uPointerOrigin,uPointerDir;
-uniform float uPointerAmount,uPointerRadius,uPointerStrength,uCarSpacing;
+uniform float uPointerAmount,uPointerRadius,uPointerStrength;
+${COLLISION_GLSL}
 uniform float uCursorDetract,uCursorTime;
 uniform vec4 uCursorLobes[4];
 varying vec3 vPaint;
@@ -639,6 +779,7 @@ void main(){
   goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
   p=mix(p,goal,form);
   p=mix(p,distortCursor(p,aSeed.y,form),uUseSimulation>.5?.42:1.);
+  p=projectCarCollision(p);
   p.y=max(.045,p.y);
   vPaint=mix(paintAt(-center.z/uCarSpacing),paintAt(uCar),form);
   vWorld=p;
@@ -647,7 +788,8 @@ void main(){
   vAlpha=mix(pow(1.-lag,1.35)*(.19+.54*aSeed.w),.82,form)*mix(1.,.44,wisps)*lifeFade;
   float diameter=mix(.014+.036*pow(aSeed.z,2.5),.013+.020*aSeed.z,form)*uSize;
   vec4 mv=modelViewMatrix*vec4(p,1.);
-  gl_PointSize=clamp(diameter*uPxScale/mix(max(.15,-mv.z),1.,uShadowPass),.65,9.);
+  vViewDepth=-mv.z;vLiquidRadius=diameter*.5*uLiquidRadiusScale;
+  gl_PointSize=clamp(diameter*uPxScale/mix(max(.15,-mv.z),1.,uShadowPass),.65,uPointLimit);
   gl_Position=projectionMatrix*mv;
 }
 `;
@@ -798,6 +940,7 @@ uniform vec4 uCursorLobes[4];
 ${REFERENCE_CURL}
 ${SIM_CURSOR}
 ${SIM_PATH}
+${COLLISION_GLSL}
 void main(){
   vec2 uv=gl_FragCoord.xy/512.;
   vec4 old=texture2D(uState,uv),seed=texture2D(uSeed,uv);
@@ -842,6 +985,18 @@ void main(){
     }
     position*=min(1.,3.6/max(.001,length(position)));
   }
+  if(uCollisionEnabled>.5){
+    float lag=pow(clamp(1.-life,0.,1.),2.45), t=uProgress-lag*uTail;
+    vec3 center=pathAt(t);
+    vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
+    vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
+    vec3 up=normalize(cross(tangent,side));
+    float scale=max(.001,uRadius*(.60+lag*1.50));
+    vec3 world=center+(side*position.x+up*position.y+tangent*position.z*.87)*scale;
+    vec3 corrected=projectCarCollision(world);corrected.y=max(.045,corrected.y);
+    vec3 d=corrected-world;
+    position+=vec3(dot(d,side),dot(d,up),dot(d,tangent)/.87)/scale;
+  }
   gl_FragColor=vec4(position,clamp(life,0.,1.));
 }
 `;
@@ -879,7 +1034,7 @@ function createReferenceSimulation(sphere,seeds,shared){
     const U=value=>({value});
     const uniforms={
       uState:U(init),uSeed:U(seed),uDelta:U(0),uClock:U(0),uCirculation:U(EFFECT.circulation),uActive:U(EFFECT.count),
-      uPath:shared.uPath,uCurl:shared.uCurl,uTurb:shared.uTurb,uTwist:shared.uTwist,uFilaments:shared.uFilaments,
+      uPath:shared.uPath,uCollisionAtlas:shared.uCollisionAtlas,uCollisionBounds:shared.uCollisionBounds,uCollisionEnabled:shared.uCollisionEnabled,uCollisionPadding:shared.uCollisionPadding,uCarSpacing:shared.uCarSpacing,uCurl:shared.uCurl,uTurb:shared.uTurb,uTwist:shared.uTwist,uFilaments:shared.uFilaments,
       uProgress:shared.uProgress,uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
       uPointerDir:shared.uPointerDir,uPointerAmount:shared.uPointerAmount,uPointerRadius:shared.uPointerRadius,
       uPointerStrength:shared.uPointerStrength,uCursorDetract:shared.uCursorDetract,uCursorTime:shared.uCursorTime,uCursorLobes:shared.uCursorLobes
@@ -969,9 +1124,219 @@ void main(){
   gl_FragColor=packDepthToRGBA(gl_FragCoord.z);
 }
 `;
+// The supplied simulator's "new particles" rendering technique:
+// nearest particle depth + additive, weighted sprite-normal accumulation.
+// The resolve pass makes the discrete splats read as a connected glossy surface.
+const LIQUID_DEPTH_FRAGMENT=`
+uniform sampler2D uOpaqueDepth;
+uniform vec2 uBufferSize;
+uniform float uNear,uFar;
+varying vec3 vPaint;
+varying float vAlpha,vViewDepth,vLiquidRadius;
+float sceneViewDepth(float z){return uNear*uFar/(uFar-(uFar-uNear)*z);}
+void main(){
+  vec2 q=gl_PointCoord*2.-1.;float rr=dot(q,q);
+  if(rr>1.||vAlpha<.075)discard;
+  float front=vViewDepth-vLiquidRadius*sqrt(max(0.,1.-rr));
+  if(front>sceneViewDepth(texture2D(uOpaqueDepth,gl_FragCoord.xy/uBufferSize).r)-.009)discard;
+  gl_FragDepthEXT=clamp(uFar/(uFar-uNear)*(1.-uNear/max(uNear,front)),0.,1.);
+  gl_FragColor=vec4(vPaint,front);
+}
+`;
+const LIQUID_NORMAL_FRAGMENT=`
+uniform sampler2D uFront,uOpaqueDepth;
+uniform vec2 uBufferSize;
+uniform float uNear,uFar;
+varying float vAlpha,vViewDepth,vLiquidRadius;
+float sceneViewDepth(float z){return uNear*uFar/(uFar-(uFar-uNear)*z);}
+void main(){
+  vec2 q=gl_PointCoord*2.-1.;float rr=dot(q,q);
+  if(rr>1.||vAlpha<.035)discard;
+  float sphereZ=sqrt(max(0.,1.-rr)),front=vViewDepth-vLiquidRadius*sphereZ;
+  vec2 uv=gl_FragCoord.xy/uBufferSize;
+  if(front>sceneViewDepth(texture2D(uOpaqueDepth,uv).r)-.009)discard;
+  float nearest=texture2D(uFront,uv).a;
+  if(nearest<.001)discard;
+  float depthGap=max(0.,front-nearest);
+  if(depthGap>.43)discard;
+  float weight=vAlpha*sphereZ*(1.-smoothstep(.10,.43,depthGap))*1.85;
+  // Integrate surface normals, not flat particle colors.
+  gl_FragColor=vec4(q.x*weight,-q.y*weight,weight,sphereZ*weight);
+}
+`;
+const LIQUID_RESOLVE_FRAGMENT=`
+#include <common>
+#include <packing>
+uniform sampler2D uSceneColor,uFront,uNormals,uShadowMap;
+uniform vec2 uLiquidTexel;
+uniform mat4 uInvProjection,uCameraWorld,uShadowMatrix;
+uniform vec3 uKeyView,uRimView,uBase;
+uniform float uGloss,uAutoColor,uShadowReady,uShadowStrength,uVignette;
+varying vec2 vUv;
+float sampleShadow(vec3 p){
+  if(uShadowReady<.5)return 1.;
+  vec4 c=uShadowMatrix*vec4(p,1.);vec3 q=c.xyz/c.w;
+  if(any(lessThan(q,vec3(0.)))||any(greaterThan(q,vec3(1.))))return 1.;
+  return mix(1.,step(q.z-.0012,unpackRGBAToDepth(texture2D(uShadowMap,q.xy))),uShadowStrength*.65);
+}
+void main(){
+  vec3 bg=texture2D(uSceneColor,vUv).rgb;
+  vec4 front=texture2D(uFront,vUv);
+  vec4 merged=texture2D(uNormals,vUv)*.44;
+  merged+=texture2D(uNormals,vUv+vec2(uLiquidTexel.x,0.))*.14;
+  merged+=texture2D(uNormals,vUv-vec2(uLiquidTexel.x,0.))*.14;
+  merged+=texture2D(uNormals,vUv+vec2(0.,uLiquidTexel.y))*.14;
+  merged+=texture2D(uNormals,vUv-vec2(0.,uLiquidTexel.y))*.14;
+  float alpha=front.a>0.?smoothstep(.07,.75,merged.z):0.;
+  vec3 result=bg;
+  if(alpha>.001){
+    vec2 xy=merged.xy/max(.001,merged.z);xy*=min(1.,.96/max(.001,length(xy)));
+    vec3 N=normalize(vec3(xy,sqrt(max(.035,1.-dot(xy,xy)))));
+    vec4 r=uInvProjection*vec4(vUv*2.-1.,1.,1.);
+    vec3 ray=r.xyz/r.w;vec3 viewPos=ray*(front.a/max(.001,-ray.z));
+    vec3 V=normalize(-viewPos);
+    vec3 world=(uCameraWorld*vec4(viewPos,1.)).xyz;
+    float shadow=sampleShadow(world);
+    vec3 L=normalize(uKeyView),R=normalize(uRimView);
+    float key=max(0.,dot(N,L)),rim=max(0.,dot(N,R));
+    float fresnel=pow(1.-max(0.,dot(N,V)),4.5);
+    float gloss=clamp(uGloss,0.,2.);
+    float spec=pow(max(0.,dot(N,normalize(L+V))),mix(22.,115.,clamp(gloss*.65,0.,1.)));
+    float strip=pow(max(0.,dot(N,normalize(R+V))),38.);
+    vec3 paint=mix(uBase,front.rgb,uAutoColor);
+    vec3 transmitted=texture2D(uSceneColor,clamp(vUv+N.xy*.012*(1.-alpha*.45),0.,1.)).rgb;
+    vec3 body=paint*(.26+.74*key*shadow+.22*rim);
+    body=mix(body,transmitted*mix(vec3(.84),paint,.38),.20+.10*fresnel);
+    body+=vec3(1.,.91,.79)*spec*gloss*.85*shadow+vec3(.75,.87,1.)*strip*.42*gloss;
+    body+=vec3(.69,.77,.83)*fresnel*.27*gloss;
+    result=mix(bg,body,alpha*.96);
+  }
+  float vig=1.-uVignette*smoothstep(.25,1.12,length((vUv-.5)*1.48));
+  gl_FragColor=vec4(max(vec3(0.),result*vig),1.);
+  #include <encodings_fragment>
+}
+`;
+function makeLiquidPipeline(g,shared){
+  let previous=renderer.getRenderTarget();
+  try{
+    const gl=renderer.getContext();
+    if(!renderer.capabilities.isWebGL2||!gl.getExtension('EXT_color_buffer_float'))throw Error('WebGL 2 float surface buffers unavailable');
+    const size=renderer.getDrawingBufferSize(new THREE.Vector2());
+    const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y)),w=Math.max(1,Math.floor(W*.64)),h=Math.max(1,Math.floor(H*.64));
+    const opaque=new THREE.WebGLRenderTarget(W,H,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false});
+    opaque.depthTexture=new THREE.DepthTexture(W,H,THREE.UnsignedIntType);opaque.depthTexture.minFilter=opaque.depthTexture.magFilter=THREE.NearestFilter;
+    const precision={type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false};
+    const front=new THREE.WebGLRenderTarget(w,h,precision);
+    const normals=new THREE.WebGLRenderTarget(w,h,{...precision,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false});
+    for(const t of [opaque,front,normals]){
+      renderer.setRenderTarget(t);
+      if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('surface framebuffer incomplete');
+    }
+    const U=value=>({value});
+    const common={...shared,uPxScale:U(1),uPointLimit:U(30),uLiquidRadiusScale:U(EFFECT.liquidSplat),
+      uOpaqueDepth:U(opaque.depthTexture),uBufferSize:U(new THREE.Vector2(w,h)),uNear:U(camera.near),uFar:U(camera.far)};
+    const depthMat=new THREE.ShaderMaterial({uniforms:common,vertexShader:PARTICLE_VERTEX,fragmentShader:LIQUID_DEPTH_FRAGMENT,extensions:{fragDepth:true},depthWrite:true,depthTest:true,toneMapped:false,blending:THREE.NoBlending});
+    const normalMat=new THREE.ShaderMaterial({uniforms:{...common,uFront:U(front.texture)},vertexShader:PARTICLE_VERTEX,fragmentShader:LIQUID_NORMAL_FRAGMENT,
+      transparent:true,depthWrite:false,depthTest:false,toneMapped:false,blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneFactor,blendEquation:THREE.AddEquation});
+    const surfaceScene=new THREE.Scene(),points=new THREE.Points(g,depthMat);points.frustumCulled=false;surfaceScene.add(points);
+    const resolve={uSceneColor:U(opaque.texture),uFront:U(front.texture),uNormals:U(normals.texture),uShadowMap:U(null),uLiquidTexel:U(new THREE.Vector2(1/w,1/h)),
+      uInvProjection:U(camera.projectionMatrixInverse),uCameraWorld:U(camera.matrixWorld),uShadowMatrix:U(keyLight.shadow.matrix),
+      uKeyView:U(v3()),uRimView:U(v3()),uBase:U(new THREE.Color(EFFECT.color)),uGloss:U(EFFECT.liquidGloss),uAutoColor:U(1),
+      uShadowReady:U(0),uShadowStrength:U(1),uVignette:U(EFFECT.studioVignette)};
+    const resolveMat=new THREE.ShaderMaterial({uniforms:resolve,vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+      fragmentShader:LIQUID_RESOLVE_FRAGMENT,depthTest:false,depthWrite:false,toneMapped:false});
+    const screen=new THREE.Scene(),screenCam=new THREE.Camera(),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),resolveMat);quad.frustumCulled=false;screen.add(quad);
+    return {opaque,front,normals,common,depthMat,normalMat,surfaceScene,points,resolve,screen,screenCam,W,H,w,h};
+  }catch(error){console.warn('Liquid compositor disabled',error);EFFECT.liquidSurface=false;return null;}
+  finally{renderer.setRenderTarget(previous);}
+}
+function renderShowroom(){
+  const l=effect&&effect.liquid;
+  if(!l||!EFFECT.liquidSurface){renderer.render(scene,camera);return;}
+  const size=renderer.getDrawingBufferSize(new THREE.Vector2());
+  const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y));
+  if(W!==l.W||H!==l.H){
+    l.W=W;l.H=H;l.w=Math.max(1,Math.floor(W*.64));l.h=Math.max(1,Math.floor(H*.64));
+    l.opaque.setSize(W,H);l.front.setSize(l.w,l.h);l.normals.setSize(l.w,l.h);
+    l.common.uBufferSize.value.set(l.w,l.h);l.resolve.uLiquidTexel.value.set(1/l.w,1/l.h);
+  }
+  const prev=renderer.getRenderTarget(),clear=renderer.getClearColor(new THREE.Color()).clone(),alpha=renderer.getClearAlpha();
+  const auto=renderer.autoClear,shadows=renderer.shadowMap.enabled;
+  const mainMat=effect.points.material,write=mainMat.colorWrite;
+  try{
+    // Leave points in the scene for their real shadow pass, but not their normal color pass.
+    mainMat.colorWrite=false;renderer.autoClear=true;
+    renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);mainMat.colorWrite=write;
+    renderer.shadowMap.enabled=false;renderer.setClearColor(0x000000,0);
+    l.common.uPxScale.value=effect.shared.uPxScale.value*(l.h/l.H)*EFFECT.liquidSplat;
+    l.common.uLiquidRadiusScale.value=EFFECT.liquidSplat;
+    l.points.material=l.depthMat;renderer.setRenderTarget(l.front);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);
+    l.points.material=l.normalMat;renderer.setRenderTarget(l.normals);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);
+    const u=l.resolve;
+    u.uBase.value.copy(effect.lit.uBase.value);u.uAutoColor.value=effect.lit.uAutoColor.value;
+    u.uKeyView.value.copy(effect.lit.uKeyDir.value).transformDirection(camera.matrixWorldInverse);
+    u.uRimView.value.copy(effect.lit.uRimDir.value).transformDirection(camera.matrixWorldInverse);
+    u.uGloss.value=EFFECT.liquidGloss;u.uVignette.value=EFFECT.studioVignette;
+    if(keyLight.shadow.map){u.uShadowMap.value=keyLight.shadow.map.texture;u.uShadowReady.value=shadows?1:0;}
+    u.uShadowStrength.value=EFFECT.shadowStrength;
+    renderer.setRenderTarget(prev);renderer.render(l.screen,l.screenCam);
+  }catch(error){
+    console.warn("Liquid rendering failed; restoring particle rendering",error);EFFECT.liquidSurface=false;
+    mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.shadowMap.enabled=shadows;renderer.render(scene,camera);
+  }finally{
+    mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;renderer.shadowMap.enabled=shadows;
+  }
+}
+// ------------------------------------------------------------
+// Photographic HDR softboxes, inspired by the generic look-development rig.
+// Real float-valued illumination and rectangular highlight sources in PMREM.
+function studioDirection(az,el){const a=THREE.MathUtils.degToRad(az),e=THREE.MathUtils.degToRad(el);return v3(Math.sin(a)*Math.cos(e),Math.sin(e),Math.cos(a)*Math.cos(e));}
+function buildStudioEnvironment(){
+  const W=512,H=256,data=new Float32Array(W*H*4);
+  const specs=[
+    [-38,40,3.4,25,15,0xfff7f0],[70,12,1.35,36,22,0xe5edff],[151,33,3.0,20,10,0xf1f6ff],
+    [-120,20,1.9,11,28,0xffffff],[12,72,2.6,38,8,0xffffff],[91,46,2.15,6,36,0xe6f0ff]
+  ];
+  const lights=specs.map(([az,el,power,w,h,hex])=>{
+    const n=studioDirection(az,el),r=v3(0,1,0).cross(n).normalize(),u=n.clone().cross(r);
+    return {n,r,u,power,w:Math.tan(THREE.MathUtils.degToRad(w)),h:Math.tan(THREE.MathUtils.degToRad(h)),color:new THREE.Color(hex).convertSRGBToLinear()};
+  });
+  let d=v3();
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const phi=(x+.5)/W*Math.PI*2,theta=(y+.5)/H*Math.PI;
+    // Three equirectangular convention: u=.5 + atan(z,x)/(2*pi).
+    d.set(-Math.cos(phi)*Math.sin(theta),-Math.cos(theta),-Math.sin(phi)*Math.sin(theta));
+    const base=.12+.12*Math.max(0,d.y)+.055*(1-Math.abs(d.y));
+    let r=base,g=base*.985,b=base*1.015;
+    for(const a of lights){
+      const facing=d.dot(a.n);if(facing<=0)continue;
+      const u=Math.abs(d.dot(a.r)/facing)/a.w,v=Math.abs(d.dot(a.u)/facing)/a.h;
+      const edge=1-ease((Math.max(u,v)-.78)/.30),lamp=a.power*edge;
+      r+=a.color.r*lamp;g+=a.color.g*lamp;b+=a.color.b*lamp;
+    }
+    const i=(y*W+x)*4;data[i]=r;data[i+1]=g;data[i+2]=b;data[i+3]=1;
+  }
+  const tex=new THREE.DataTexture(data,W,H,THREE.RGBAFormat,THREE.FloatType);
+  tex.mapping=THREE.EquirectangularReflectionMapping;tex.needsUpdate=true;
+  tex.minFilter=tex.magFilter=THREE.NearestFilter;
+  const generator=new THREE.PMREMGenerator(renderer),target=generator.fromEquirectangular(tex);
+  generator.dispose();tex.dispose();return target;
+}
+const studioMaterials=new Set();
+function updateStudioLighting(x,z){
+  const rig=[[keyLight,-38,40,EFFECT.studioKey],[fillLight,70,12,EFFECT.studioFill],[rimLight,151,33,EFFECT.studioRim],[topLight,12,72,EFFECT.studioTop]];
+  for(const [light,az,el,intensity] of rig){const v=studioDirection(az,el).multiplyScalar(22);light.target.position.set(x,1,z);light.position.set(x+v.x,1+v.y,z+v.z);light.intensity=intensity;}
+  renderer.toneMappingExposure=EFFECT.studioExposure;
+  for(const m of studioMaterials)if('envMapIntensity'in m)m.envMapIntensity=EFFECT.studioReflections;
+}
 function createEffect(){
   const pathData=new Float32Array(SAMPLE_COUNT*4),pathTex=particleDataTexture(pathData,SAMPLE_COUNT,1);
   const glyphs=createGlyphs();
+  let colliders;
+  try{colliders=buildCarCollisionAtlas();}catch(error){console.warn('Car collision capture failed',error);EFFECT.carCollision=false;
+    const empty=new Uint8Array(320*1600*4),tex=new THREE.DataTexture(empty,320,1600,THREE.RGBAFormat);tex.needsUpdate=true;
+    colliders={texture:tex,bounds:particleDataTexture(new Float32Array(32),8,1),valid:0};
+  }
   const paletteData=new Float32Array(32);
   for(let k=0;k<carsData.length;k++){
     const col=paintColors[k]||new THREE.Color(carsData[k].fallbackPaint).convertSRGBToLinear();
@@ -991,9 +1356,9 @@ function createEffect(){
   const U=x=>({value:x});
   const shared={
     uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uTime:U(0),uFlowClock:U(0),
-    uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
+    uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
     uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
-    uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),
+    uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),uPointLimit:U(9),uLiquidRadiusScale:U(1),
     uPointerOrigin:U(v3()),uPointerDir:U(v3(0,0,-1)),uPointerAmount:U(0),uPointerRadius:U(0),uPointerStrength:U(EFFECT.cursorPull),
     uCursorDetract:U(EFFECT.cursorDetract),uCursorTime:U(0),
     uCursorLobes:U(cursorDeflectors.map(d=>new THREE.Vector4(d.x,d.y,d.r,d.w)))
@@ -1023,8 +1388,9 @@ function createEffect(){
       gl_FragColor=vec4(.035,.04,.045,a*.95);
     }`}));
   title.renderOrder=4;title.frustumCulled=false;scene.add(title);
-  effect={pathData,pathTex,glyphs,points,g,shared,lit,depth,title,titleUniforms,paletteTex,sim:null};
+  effect={pathData,pathTex,glyphs,points,g,shared,lit,depth,title,titleUniforms,paletteTex,sim:null,colliders};
   effect.sim=createReferenceSimulation(sphere,seeds,shared);
+  effect.liquid=makeLiquidPipeline(g,shared);
   rebuildParticleSpline();
 }
 function setLightUniforms(){
@@ -1036,7 +1402,7 @@ function setLightUniforms(){
   }
   u.uAmbientColor.value.set(ambientLight.color.r,ambientLight.color.g,ambientLight.color.b).multiplyScalar(ambientLight.intensity+.12);
   u.uCamera.value.copy(camera.position);
-  if(keyLight.shadow.map){u.uShadowMap.value=keyLight.shadow.map.texture;u.uShadowReady.value=renderer.shadowMap.enabled?1:0;}
+  if(keyLight.shadow.map){u.uShadowMap.value=keyLight.shadow.map.texture;u.uShadowReady.value=renderer.shadowMap.enabled?1:0;u.uShadowTexel.value.set(1/keyLight.shadow.mapSize.x,1/keyLight.shadow.mapSize.y);}
 }
 function pointsShadowEnabled(){return !!(effect&&effect.points.castShadow&&renderer.shadowMap.enabled);}
 let eddyTime=0, flowClock=0;
@@ -1050,6 +1416,7 @@ function updateEffect(p,dt){
   }
   const title=titlePose(camera.position,currentLookTarget,camera.aspect);
   u.uProgress.value=p;u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
+  u.uCollisionEnabled.value=EFFECT.carCollision?1:0;u.uCollisionPadding.value=EFFECT.collisionPadding;
   u.uFilaments.value=EFFECT.filaments;u.uTwist.value=EFFECT.twist;u.uRadius.value=EFFECT.radius;u.uCurl.value=EFFECT.curlScale;
   u.uTurb.value=EFFECT.turbulence;u.uTail.value=EFFECT.tail;u.uSize.value=EFFECT.size;u.uAttract.value=EFFECT.attraction;
   const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1);
@@ -1077,6 +1444,8 @@ function installParticleControls(){
   <label>Match vehicle paint <input type="checkbox" id="p-auto-color" checked></label>
   <label>Manual ink color <input type="color" id="p-color" value="${EFFECT.color}"></label>
   <label>Reference curl simulation <input type="checkbox" id="p-reference-flow" checked></label>
+  <label>Car collision <input type="checkbox" id="p-car-collision" checked></label>
+  <label>Liquid surface <input type="checkbox" id="p-liquid" checked></label>
   <label>Cursor turbulence <input type="checkbox" id="p-cursor-field" checked></label>
   <label>Cast shadows <input type="checkbox" id="p-shadow" checked></label>
   <label>Idle turbulence <input type="checkbox" id="p-idle" checked></label>
@@ -1086,10 +1455,16 @@ function installParticleControls(){
   $('p-toggle').onclick=()=>{$('p-panel').hidden=!$('p-panel').hidden;};
   $('p-count').value=EFFECT.count;$('p-count').onchange=e=>{EFFECT.count=+e.target.value;effect.g.setDrawRange(0,EFFECT.count);};
   const sliders=[['radius','Radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',.004,.040,.001],['speed','Flow speed',0,2,.01],['circulation','Circulation',0,2.5,.05],
-    ['filaments','Filament splitting',0,2.5,.05],['twist','Vortex twist',0,2.5,.05],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01]];
+    ['filaments','Filament splitting',0,2.5,.05],['twist','Vortex twist',0,2.5,.05],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01],['collisionPadding','Surface clearance',.04,.40,.01],['liquidSplat','Liquid cohesion',1,3.5,.05],['liquidGloss','Liquid gloss',0,2,.05],['studioKey','Studio key',0,4,.05],['studioFill','Studio fill',0,2,.05],['studioRim','Studio rim',0,3,.05],['studioTop','Overhead strip',0,2,.05],['studioExposure','Studio exposure',.4,2,.05],['studioReflections','Reflections',0,2.5,.05],['studioVignette','Vignette',0,.4,.01]];
   for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(2);};$('p-sliders').append(l);}
   $('p-auto-color').onchange=e=>{EFFECT.autoColor=e.target.checked;};
   $('p-color').oninput=e=>{EFFECT.color=e.target.value;effect.lit.uBase.value.set(EFFECT.color).convertSRGBToLinear();EFFECT.autoColor=false;$('p-auto-color').checked=false;};
+  $('p-liquid').checked=EFFECT.liquidSurface;
+  $('p-liquid').disabled=!effect.liquid;
+  $('p-liquid').onchange=e=>EFFECT.liquidSurface=e.target.checked&&!!effect.liquid;
+  $('p-car-collision').checked=EFFECT.carCollision;
+  $('p-car-collision').disabled=!effect.colliders.valid;
+  $('p-car-collision').onchange=e=>EFFECT.carCollision=e.target.checked;
   $('p-reference-flow').checked=EFFECT.referenceFlow;
   $('p-reference-flow').disabled=!effect.sim;
   $('p-reference-flow').onchange=e=>EFFECT.referenceFlow=e.target.checked&&!!effect.sim;
@@ -1106,8 +1481,8 @@ function installParticleControls(){
 
     function init() {
       scene = new THREE.Scene();
-      scene.background = new THREE.Color(0xf6f6f6);
-      scene.fog = new THREE.FogExp2(0xf6f6f6, 0.006);
+      scene.background = new THREE.Color(0xe8e9eb);
+      scene.fog = new THREE.FogExp2(0xe8e9eb, 0.006);
       camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1000);
       camera.position.set(12 * 0.7, 2.5, 12 * 0.7);
       renderer = new THREE.WebGLRenderer({
@@ -1121,43 +1496,39 @@ function installParticleControls(){
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       document.getElementById('webgl-container').appendChild(renderer.domElement);
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      new THREE.RGBELoader().load('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_08_1k.hdr', hdr => {
-        const envMap = pmrem.fromEquirectangular(hdr).texture;
-        scene.environment = envMap;
-        hdr.dispose();
-        pmrem.dispose();
-      }, undefined, error=>{console.warn("Studio HDR unavailable",error);pmrem.dispose();});
-      ambientLight = new THREE.AmbientLight(0xffffff, 0.18); scene.add(ambientLight);
-      const key = new THREE.DirectionalLight(0xffffff, 1.4);
+      // Dynamic-range studio environment is local; no remote HDR is required.
+      try{scene.environment=buildStudioEnvironment().texture;}
+      catch(error){console.warn('Studio HDR generation failed',error);}
+      ambientLight = new THREE.AmbientLight(0xe8efff, 0.18); scene.add(ambientLight);
+      const key = new THREE.DirectionalLight(0xfff7ef, EFFECT.studioKey);
       key.position.set(12, 18, 10);
       key.castShadow = true;
-      key.shadow.mapSize.set(2048, 2048);
+      key.shadow.mapSize.set(innerWidth<700?2048:4096,innerWidth<700?2048:4096);
       key.shadow.radius = 4;
       keyLight=key; scene.add(key); scene.add(key.target);
-      Object.assign(key.shadow.camera,{left:-16,right:16,top:16,bottom:-16,near:1,far:65});
+      Object.assign(key.shadow.camera,{left:-15,right:15,top:15,bottom:-15,near:1,far:65});
       key.shadow.camera.updateProjectionMatrix(); key.shadow.bias=-0.00025; key.shadow.normalBias=.025;
-      const fill = new THREE.DirectionalLight(0xffffff, 0.4);
+      const fill = new THREE.DirectionalLight(0xdce9ff, EFFECT.studioFill);
       fill.position.set(-10, 8, 5);
       fillLight=fill; scene.add(fill); scene.add(fill.target);
-      const rim = new THREE.DirectionalLight(0xffffff, 0.8);
+      const rim = new THREE.DirectionalLight(0xe5efff, EFFECT.studioRim);
       rim.position.set(-15, 12, -12);
       rimLight=rim; scene.add(rim); scene.add(rim.target);
-      const top = new THREE.DirectionalLight(0xffffff, 0.6);
+      const top = new THREE.DirectionalLight(0xfffbf5, EFFECT.studioTop);
       top.position.set(0, 25, 0);
       topLight=top; scene.add(top); scene.add(top.target);
       const floor = new THREE.Mesh(
         new THREE.PlaneGeometry(200, 1000),
         new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          roughness: 0.15,
+          color: 0xe0e2e4,
+          roughness: 0.38,
           metalness: 0
         })
       );
       floor.rotation.x = -Math.PI / 2;
       floor.position.z = -250;
       floor.receiveShadow = true;
-      scene.add(floor);
+      scene.add(floor);studioMaterials.add(floor.material);
       loadCars();
       window.addEventListener('resize', () => {
         camera.aspect = innerWidth / innerHeight;
@@ -1207,7 +1578,7 @@ function installParticleControls(){
       carsData.forEach((data,i)=>{
         loader.load(data.url,gltf=>{
           const model=gltf.scene;
-          model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+          model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;for(const m of (Array.isArray(o.material)?o.material:[o.material]))if(m)studioMaterials.add(m);}});
           finish(i,model);
         },undefined,error=>{console.error('Could not load '+data.name,error);finish(i,null);});
       });
@@ -1312,13 +1683,10 @@ function installParticleControls(){
         currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
         // Follow the active exhibit with the original four-light studio rig.
         const z=currentLookTarget.z,x=currentLookTarget.x;
-        keyLight.target.position.set(x,1,z);keyLight.position.set(x+12,18,z+10);
-        fillLight.target.position.set(x,1,z);fillLight.position.set(x-10,8,z+5);
-        rimLight.target.position.set(x,1,z);rimLight.position.set(x-15,12,z-12);
-        topLight.target.position.set(x,1,z);topLight.position.set(x,25,z);
+        updateStudioLighting(x,z);
         updateEffect(displayedProgress,dt);
         updateUI(displayedProgress);
-        renderer.render(scene,camera);
+        renderShowroom();
       });
       window.showroom = {get progress(){return displayedProgress;},get particleSpline(){return particleSpline;},
         get particleObject(){return effect.points;},get loadedCars(){return loadedCars;},
