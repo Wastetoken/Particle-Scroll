@@ -7,29 +7,26 @@
   <title>S H O W R O O M // 08 — Particle Edition</title>
 
   <link href="https://api.fontshare.com/v2/css?f[]=clash-display@200,400,600,700&f[]=general-sans@300,400,500&display=swap" rel="stylesheet">
-  <script src="https://cdn.tailwindcss.com"></script>
-
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            display: ['Clash Display', 'sans-serif'],
-            body: ['General Sans', 'sans-serif'],
-          },
-          colors: {
-            'swiss-white': '#ECECEC',
-            'swiss-black': '#111111',
-            'swiss-red': '#FF2A2A',
-          }
-        }
-      }
-    }
-  </script>
-
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
   <style>
+    /* Exact utility styles used by the original HTML, without the Tailwind CDN runtime. */
+    *,*::before,*::after{box-sizing:border-box}
+    [hidden]{display:none!important}
+    body{line-height:1.5}
+    h1,p{margin:0}
+    .font-body{font-family:'General Sans',sans-serif}
+    .font-display{font-family:'Clash Display',sans-serif;font-weight:400}
+    .font-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+    .text-6xl{font-size:3.75rem;line-height:1}
+    .text-sm{font-size:.875rem;line-height:1.25rem}
+    .text-xs{font-size:.75rem;line-height:1rem}
+    .uppercase{text-transform:uppercase}
+    .tracking-tighter{letter-spacing:-.05em}
+    .flex{display:flex}.items-start{align-items:flex-start}.gap-4{gap:1rem}.mt-4{margin-top:1rem}
+    .max-w-sm{max-width:24rem}.opacity-80{opacity:.8}.opacity-50{opacity:.5}
+    .border{border:1px solid rgba(255,255,255,.3)}
+    .px-2{padding-left:.5rem;padding-right:.5rem}.py-1{padding-top:.25rem;padding-bottom:.25rem}
     body {
       margin: 0;
       background: #ECECEC;
@@ -2116,7 +2113,21 @@ function installParticleControls(){
     // Preserve the actual optimized GLBs. Batch compatible static opaque
     // primitives by material to avoid hundreds of separate draw submissions.
     const modelDiagnostics=[];
+    function sanitizeCarGeometry(model){
+      model.traverse(o=>{
+        const g=o.geometry;
+        if(!o.isMesh||!g||!g.attributes)return;
+        for(const key of Object.keys(g.attributes)){
+          const a=g.attributes[key];
+          // Draco/GLTF imports can contain null optional UV/tangent/color slots.
+          // Remove only absent attributes; preserve every actual accessor.
+          if(a==null)g.deleteAttribute(key);
+        }
+      });
+      return model;
+    }
     function batchStaticCar(model,carIndex){
+      sanitizeCarGeometry(model);
       model.updateMatrixWorld(true);
       const wrapper=new THREE.Group();
       wrapper.add(model);
@@ -2143,8 +2154,11 @@ function installParticleControls(){
         const g=mesh.geometry,m=mesh.material;
         if(!mesh.isMesh||!g||!mesh.visible||!m||Array.isArray(m)||m.transparent||mesh.isSkinnedMesh||
           mesh.children.length||g.morphAttributes.position?.length||mesh.matrixWorld.determinant()<0)return;
-        const attrs=Object.keys(g.attributes).sort();
-        if(!attrs.includes('position')||attrs.some(k=>g.attributes[k].itemSize>4))return;
+        const attrs=Object.keys(g.attributes).filter(k=>g.attributes[k]!=null).sort();
+        if(!attrs.includes('position')||attrs.some(k=>{
+          const a=g.attributes[k],arr=a.isInterleavedBufferAttribute?a.data?.array:a.array;
+          return !arr||!Number.isFinite(a.itemSize)||a.itemSize<1||a.itemSize>4;
+        }))return;
         const n=g.index?g.index.count:g.attributes.position.count;
         if(g.drawRange.start!==0||g.drawRange.count<n||g.groups.length>1)return;
         // Keep visible body detail, normals, tangents, colors, and UV sets intact.
@@ -2157,7 +2171,7 @@ function installParticleControls(){
       });
       for(const list of batches.values()){
         if(list.length<2)continue;
-        const first=list[0],keys=Object.keys(first.geometry.attributes),totalV=list.reduce((n,m)=>n+m.geometry.attributes.position.count,0);
+        const first=list[0],keys=Object.keys(first.geometry.attributes).filter(k=>first.geometry.attributes[k]!=null),totalV=list.reduce((n,m)=>n+m.geometry.attributes.position.count,0);
         const totalI=list.reduce((n,m)=>n+(m.geometry.index?m.geometry.index.count:m.geometry.attributes.position.count),0);
         try{
           const merged=new THREE.BufferGeometry(),out={},index=totalV>65535?new Uint32Array(totalI):new Uint16Array(totalI);
@@ -2218,14 +2232,24 @@ function installParticleControls(){
       const draco = new THREE.DRACOLoader();
       draco.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/');
       loader.setDRACOLoader(draco);
-      let count = 0; const failed = [];
+      let count = 0; const failed = [],settled=new Set();
       function finish(i, model) {
+        if(settled.has(i))return;
+        settled.add(i);
         const group = new THREE.Group();
         group.position.z = -i * config.spacing;
         if(model) {
-          normalizeModel(model);
-          try{paintColors[i]=extractCarPaint(model,carsData[i].fallbackPaint);}catch(err){console.warn("Paint sampling failed for "+carsData[i].name,err);paintColors[i]=new THREE.Color(carsData[i].fallbackPaint).convertSRGBToLinear();}
-          group.add(batchStaticCar(model,i));
+          try{
+            sanitizeCarGeometry(model);
+            normalizeModel(model);
+            try{paintColors[i]=extractCarPaint(model,carsData[i].fallbackPaint);}catch(err){console.warn("Paint sampling failed for "+carsData[i].name,err);paintColors[i]=new THREE.Color(carsData[i].fallbackPaint).convertSRGBToLinear();}
+            group.add(batchStaticCar(model,i));
+          }catch(err){
+            // Never let optional optimization prevent this car settling.
+            console.warn('Model optimization skipped for '+carsData[i].name,err);
+            paintColors[i]=paintColors[i]||new THREE.Color(carsData[i].fallbackPaint).convertSRGBToLinear();
+            group.add(model.parent?.isGroup?model.parent:model);
+          }
         }
         else failed.push(carsData[i].name);
         scene.add(group); loadedCars[i]=group; count++;
