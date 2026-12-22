@@ -217,12 +217,16 @@
 // One GPU particle body, shared by the visible and directional shadow passes.
 // The path is time-parameterized by the showroom sequence, not by curve length.
 const EFFECT = {
-  count: innerWidth < 700 ? 80000 : 180000, radius: .35, turbulence: 2.3,
-  curlScale: .70, tail: .019, speed: .57, size: 1.12, attraction: 1,
-  circulation:.42, filaments:1.10, twist:.95, referenceFlow:true, carCollision:true, collisionPadding:.13, liquidSurface:true, liquidGloss:1.0, liquidSplat:2.15, studioKey:2.15, studioFill:.72, studioRim:1.38, studioTop:.78, studioExposure:1.05, studioReflections:1.15, studioVignette:.13,
-  shadowStrength: 1, exposure: 1.36, color: '#ffffff', idle: true,
-  autoColor:true, cursorField:true, cursorRadius:128, cursorPull:1.20,
-  cursorDetract:1.05, cursorDrift:1.0, cursorRecovery:.30
+  count:252000, radius:.35, turbulence:0.00,
+  curlScale:.20, tail:0.00, speed:1.14, size:2.40, attraction:1.00,
+  circulation:.05, filaments:2.50, twist:0.00, referenceFlow:true,
+  carCollision:true, collisionPadding:.04, liquidSurface:true, liquidGloss:2.00, liquidSplat:3.50,
+  studioKey:3.30, studioFill:1.05, studioRim:1.20, studioTop:1.15,
+  studioExposure:.70, studioReflections:.45, studioVignette:.17,
+  shadowStrength:1.00, exposure:1.48, color:'#ffffff', idle:true,
+  autoColor:true, cursorField:true, cursorRadius:260, cursorPull:0.00,
+  cursorDetract:2.50, cursorDrift:2.50, cursorRecovery:.30,
+  scrollElasticity:1.00
 };
 let effect, keyLight, fillLight, rimLight, topLight, ambientLight, poseAt, particleSpline, displayedProgress = 0;
 const sat = x => Math.max(0, Math.min(1,x));
@@ -450,6 +454,75 @@ function routePoint(p){
   }
   return q;
 }
+// Scroll is an input target, not an instantaneous emitter position.
+// Distance is measured in showroom units, with a small virtual distance
+// component to avoid racing through the camera timeline at stationary knots.
+const travel={distance:0,velocity:0,arc:null,length:0,head:v3(),headReady:false,
+  offset:v3(),offsetVelocity:v3(),worldSpeed:v3(),sample:v3(),target:v3()};
+function pathDistanceAt(p){
+  if(!travel.arc)return 0;
+  const q=sat(p)*(SAMPLE_COUNT-1),i=Math.min(SAMPLE_COUNT-2,Math.floor(q));
+  return travel.arc[i]+(travel.arc[i+1]-travel.arc[i])*(q-i);
+}
+function progressAtDistance(d){
+  if(!travel.arc||travel.length<=0)return 0;
+  d=Math.max(0,Math.min(travel.length,d));
+  let lo=0,hi=SAMPLE_COUNT-1;
+  while(hi-lo>1){const m=(lo+hi)>>>1;if(travel.arc[m]<=d)lo=m;else hi=m;}
+  const f=(d-travel.arc[lo])/Math.max(1e-9,travel.arc[hi]-travel.arc[lo]);
+  return (lo+f)/(SAMPLE_COUNT-1);
+}
+function sampleEmitter(p,out){
+  const q=sat(p)*(SAMPLE_COUNT-1),i=Math.min(SAMPLE_COUNT-2,Math.floor(q))*4;
+  const f=q-Math.floor(i/4),a=effect.pathData;
+  return out.set(a[i]+(a[i+4]-a[i])*f,a[i+1]+(a[i+5]-a[i+1])*f,a[i+2]+(a[i+6]-a[i+2])*f);
+}
+// Symmetric acceleration and braking. Integrate in small time steps so
+// touchpad impulses, reversals and lower frame rates behave consistently.
+function advanceTravel(state,target,dt,maxSpeed=120,accel=320){
+  const n=Math.max(1,Math.ceil(dt/(1/120))),h=dt/n;
+  for(let j=0;j<n;j++){
+    const error=target-state.distance;
+    // Reserve braking distance for the velocity controller's response lag.
+    // A conservative stopping envelope prevents an endpoint collision / hard stop.
+    const braking=accel*.30,delay=.33;
+    const allowed=Math.sqrt((braking*delay)**2+2*braking*Math.abs(error))-braking*delay;
+    const gain=1.65+3.85*(1-Math.exp(-Math.abs(error)/9));
+    const desired=Math.sign(error)*Math.min(maxSpeed,Math.abs(error)*gain,allowed);
+    const dv=(desired-state.velocity)*(1-Math.exp(-h/.145));
+    state.velocity+=Math.max(-accel*h,Math.min(accel*h,dv));
+    const next=state.distance+state.velocity*h;
+    if(next<0||next>state.length){state.distance=Math.max(0,Math.min(state.length,next));state.velocity=0;}
+    else state.distance=next;
+    // Settle at sub-millimetre errors only; never snap at an authored knot.
+    if(Math.abs(error)<.0005&&Math.abs(state.velocity)<.005){state.distance=target;state.velocity=0;}
+  }
+  return state.distance;
+}
+function updateScrollTravel(raw,dt){
+  if(!travel.arc)return sat(raw);
+  advanceTravel(travel,pathDistanceAt(raw),dt);
+  const p=progressAtDistance(travel.distance);
+  sampleEmitter(p,travel.sample);
+  if(!travel.headReady){travel.head.copy(travel.sample);travel.headReady=true;}
+  if(dt>0){
+    travel.worldSpeed.copy(travel.sample).sub(travel.head).divideScalar(dt);
+    // Target lag is a genuine world-space velocity response. Different
+    // parcels inherit different amounts, then spring back as scrolling slows.
+    const limit=Math.max(.65,Math.min(2.8,EFFECT.radius*2.8))*EFFECT.scrollElasticity;
+    travel.target.copy(travel.worldSpeed).multiplyScalar(-.085*EFFECT.scrollElasticity);
+    if(travel.target.length()>limit)travel.target.setLength(limit);
+    const n=Math.max(1,Math.ceil(dt*120)),h=dt/n;
+    for(let j=0;j<n;j++){
+      travel.offsetVelocity.addScaledVector(travel.target,62*h);
+      travel.offsetVelocity.addScaledVector(travel.offset,-62*h);
+      travel.offsetVelocity.multiplyScalar(Math.exp(-12.0*h));
+      travel.offset.addScaledVector(travel.offsetVelocity,h);
+    }
+  }
+  travel.head.copy(travel.sample);
+  return p;
+}
 function rebuildParticleSpline(){
   if(!effect||!poseAt)return;
   const knots=[];
@@ -461,6 +534,17 @@ function rebuildParticleSpline(){
     p.toArray(effect.pathData,i*4);
   }
   effect.pathTex.needsUpdate=true;
+  const arc=new Float64Array(SAMPLE_COUNT),a=effect.pathData;
+  // The virtual metric is equivalent to adding a small timeline dimension.
+  // It prevents rapid camera motion when the particle path briefly stalls.
+  const virtualStep=100/(SAMPLE_COUNT-1);
+  for(let j=1;j<SAMPLE_COUNT;j++){const i=j*4;
+    arc[j]=arc[j-1]+Math.hypot(a[i]-a[i-4],a[i+1]-a[i-3],a[i+2]-a[i-2],virtualStep);
+  }
+  travel.arc=arc;travel.length=arc[SAMPLE_COUNT-1];
+  travel.distance=pathDistanceAt(displayedProgress);
+  travel.headReady=false;
+  travel.offset.set(0,0,0);travel.offsetVelocity.set(0,0,0);
 }
 function createGlyphs(){
   const data=new Float32Array(GLYPH_COUNT*carsData.length*4), list=[], bounds=[];
@@ -635,6 +719,7 @@ attribute float aIndex;
 uniform sampler2D uPath,uGlyph,uPaint;
 uniform float uProgress,uTime,uRadius,uCurl,uTurb,uTail,uSize,uAttract,uForm,uWrite,uCar,uTitleWidth,uTitleHeight,uPxScale,uShadowPass;
 uniform vec3 uTitleCenter,uTitleRight,uTitleUp;
+uniform vec3 uElasticOffset;
 uniform float uFlowClock,uFilaments,uTwist,uUseSimulation,uPointLimit,uLiquidRadiusScale;
 varying float vViewDepth,vLiquidRadius;
 uniform sampler2D uSimState;
@@ -740,8 +825,8 @@ void main(){
   float age=uUseSimulation>.5?1.-clamp(sim.w,0.,1.):fract(aSeed.x+uFlowClock);
   float birth=uFlowClock-age;
   float lag=pow(age,2.45), t=uProgress-lag*uTail;
-  float lifeFade=smoothstep(.0,.055,age)*(1.-smoothstep(.77,1.,age));
-  vec3 center=pathAt(t);
+  float lifeFade=uUseSimulation>.5?smoothstep(0.,.18,sim.w):smoothstep(.0,.055,age)*(1.-smoothstep(.77,1.,age));
+  vec3 center=pathAt(uUseSimulation>.5?uProgress:t);
   vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
   vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
   vec3 up=normalize(cross(tangent,side));
@@ -766,7 +851,10 @@ void main(){
   vec3 local=(side*advected.x+up*advected.y+tangent*advected.z*.87)*spread;
   float wisps=step(.94,aSeed.w);
   vec3 shedding=(side*strand.x+up*strand.y-tangent*.3)*spread;
-  vec3 p=center+local+wisps*(local*.64+shedding*.9);
+  // In persistent mode the advection state is a spatial offset from the moving emitter.
+  vec3 p=uUseSimulation>.5?center+sim.xyz*uRadius:center+local+wisps*(local*.64+shedding*.9);
+  float elasticWeight=.18+.82*(.55*age+.45*aSeed.w);
+  p+=uElasticOffset*elasticWeight;
   p.y=max(.045,p.y);
   // Only a fraction peels from the stream to deposit ink; the main cloud never collapses.
   float eligible=1.-smoothstep(uAttract*.32-.025,uAttract*.32+.025,aSeed.y);
@@ -781,12 +869,14 @@ void main(){
   p=mix(p,distortCursor(p,aSeed.y,form),uUseSimulation>.5?.42:1.);
   p=projectCarCollision(p);
   p.y=max(.045,p.y);
-  vPaint=mix(paintAt(-center.z/uCarSpacing),paintAt(uCar),form);
+  vec3 pigment=paintAt(-p.z/uCarSpacing);
+  pigment=mix(pigment*.72,min(vec3(1.),pigment*1.18+vec3(.025)),smoothstep(.15,.85,aSeed.w));
+  vPaint=mix(pigment,paintAt(uCar),form);
   vWorld=p;
   vNormal=normalize(mix(normalize(local+vec3(.0001)),normalize(cross(uTitleRight,uTitleUp)),form));
   vForm=form;vSpark=pow(aSeed.z,9.);
-  vAlpha=mix(pow(1.-lag,1.35)*(.19+.54*aSeed.w),.82,form)*mix(1.,.44,wisps)*lifeFade;
-  float diameter=mix(.014+.036*pow(aSeed.z,2.5),.013+.020*aSeed.z,form)*uSize;
+  vAlpha=mix(.90,.88,form)*mix(1.,.58,wisps)*lifeFade;
+  float diameter=mix(.024+.026*pow(aSeed.z,2.),.013+.020*aSeed.z,form)*uSize*mix(.14,1.,lifeFade);
   vec4 mv=modelViewMatrix*vec4(p,1.);
   vViewDepth=-mv.z;vLiquidRadius=diameter*.5*uLiquidRadiusScale;
   gl_PointSize=clamp(diameter*uPxScale/mix(max(.15,-mv.z),1.,uShadowPass),.65,uPointLimit);
@@ -933,8 +1023,8 @@ const SIM_CURSOR=PARTICLE_VERTEX.slice(PARTICLE_VERTEX.indexOf('vec2 turn90('),P
 const SIM_PATH=PARTICLE_VERTEX.slice(PARTICLE_VERTEX.indexOf('vec3 pathAt('),PARTICLE_VERTEX.indexOf('vec3 vortex('));
 const REFERENCE_SIM_FRAGMENT=`
 uniform sampler2D uState,uSeed,uPath;
-uniform float uDelta,uClock,uCurl,uTurb,uTwist,uFilaments,uCirculation,uActive,uProgress,uRadius,uTail;
-uniform vec3 uPointerOrigin,uPointerDir;
+uniform float uDelta,uClock,uCurl,uTurb,uTwist,uFilaments,uCirculation,uActive,uProgress,uPrevProgress,uRadius,uTail;
+uniform vec3 uPointerOrigin,uPointerDir,uElasticOffset;
 uniform float uPointerAmount,uPointerRadius,uPointerStrength,uCursorDetract,uCursorTime;
 uniform vec4 uCursorLobes[4];
 ${REFERENCE_CURL}
@@ -947,55 +1037,50 @@ void main(){
   float index=floor(gl_FragCoord.x)+floor(gl_FragCoord.y)*512.;
   if(index>=uActive){gl_FragColor=old;return;}
   float dt=uDelta;
-  float life=old.w-dt*uCirculation*(.82+.36*seed.w);
+  float life=old.w-dt*uCirculation*(.90+.20*seed.w);
   vec3 position=old.xyz;
+  vec3 head=pathAt(uProgress);
+  vec3 tangent=normalize(pathAt(uProgress+.0007)-pathAt(uProgress-.0007)+vec3(.00001));
+  vec3 across=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
+  vec3 up=normalize(cross(tangent,across));
+  float side=step(.5,seed.w)*2.-1.;
+  float radius=max(.12,uRadius);
   if(life<=.001){
-    // Continuous emission, no synchronized respawn pulse.
-    position=seed.xyz*(.32+.18*seed.w);
-    float lane=floor(seed.w*3.);
-    float angle=lane*2.17+uClock*.19;
-    position.xy+=vec2(cos(angle),sin(angle))*.12*uFilaments;
-    life=1.;
+    // Opposing compact emitters feed an unconfined, spatial curl field.
+    // A narrow cross-section stretches into sheets rather than a solid tube.
+    float wobble=uClock*.67+side*1.7;
+    vec3 nozzle=across*side*(.61+.17*sin(wobble))+up*(.27*sin(wobble*1.3))+tangent*(.17*cos(wobble));
+    position=nozzle*uFilaments+across*seed.x*.24+up*seed.y*.36+tangent*seed.z*.17;
+    life=.50+.499*fract(seed.w*21.4131+uClock*.31);
   }else{
+    // Move the reference frame, not the cloud: recently emitted particles
+    // remain in the wake. Limit inherited travel on fast scroll jumps.
+    vec3 move=(pathAt(uPrevProgress)-head)/radius;
+    move*=min(1.,.40/max(.0001,length(move)));
+    position+=move*clamp(uTail*43.,0.,.82);
     float age=1.-life;
-    // The supplied simulator's genuine analytic curl of three 4D scalar
-    // potentials. Its original lifetime-driven fine-scale turbulence is retained.
-    vec3 velocity=curl(position*max(.06,uCurl*.71)+vec3(6.7,-3.2,9.1),uClock*.68,1.20+age*.35);
-    // Keep its directional field, limiting extreme steps for the showroom's much smaller scale.
-    velocity*=min(1.,7./max(.001,length(velocity)));
-    velocity*=.17+.20*uTurb;
-    velocity+=cross(vec3(.17,-.11,1.),position)*uTwist*.19;
+    vec3 velocity=curl(position*max(.07,uCurl),uClock*1.30,1.20+age*.35);
+    velocity*=min(1.,9./max(.001,length(velocity)));
+    velocity*=.17+.17*uTurb;
+    // Early opposing streams converge, then the vortices carry them away.
+    velocity-=across*side*1.45*uFilaments*smoothstep(.30,.85,life);
+    velocity+=cross(normalize(tangent+up*.27),position)*uTwist*.15;
     position+=velocity*dt*(1.75-life);
-    // Soft envelope, rather than a hard box around the emitter.
-    float excess=max(0.,length(position)-1.35);
-    position-=position*min(.28,excess*excess*dt*.42);
-    // Apply the same live cursor force in world coordinates and integrate it
-    // into particle state: displaced parcels retain their motion after the pointer leaves.
+    // Only distant wisps experience restraint, leaving the core free to roll.
+    float excess=max(0.,length(position)-2.7);
+    position-=position*min(.27,excess*dt*.40);
     if(uPointerAmount>.002){
-      float lag=pow(clamp(age,0.,1.),2.45), t=uProgress-lag*uTail;
-      vec3 center=pathAt(t);
-      vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
-      vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
-      vec3 up=normalize(cross(tangent,side));
-      float scale=max(.001,uRadius*(.60+lag*1.50));
-      vec3 world=center+(side*position.x+up*position.y+tangent*position.z*.87)*scale;
+      vec3 world=head+position*radius+uElasticOffset*(.18+.82*(.55*(1.-life)+.45*seed.w));
       vec3 change=distortCursor(world,seed.w,0.)-world;
-      vec3 local=vec3(dot(change,side),dot(change,up),dot(change,tangent)/.87)/scale;
-      position+=local*dt*2.2;
+      position+=change/radius*dt*1.65;
     }
-    position*=min(1.,3.6/max(.001,length(position)));
+    position*=min(1.,5.3/max(.001,length(position)));
   }
   if(uCollisionEnabled>.5){
-    float lag=pow(clamp(1.-life,0.,1.),2.45), t=uProgress-lag*uTail;
-    vec3 center=pathAt(t);
-    vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
-    vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
-    vec3 up=normalize(cross(tangent,side));
-    float scale=max(.001,uRadius*(.60+lag*1.50));
-    vec3 world=center+(side*position.x+up*position.y+tangent*position.z*.87)*scale;
-    vec3 corrected=projectCarCollision(world);corrected.y=max(.045,corrected.y);
-    vec3 d=corrected-world;
-    position+=vec3(dot(d,side),dot(d,up),dot(d,tangent)/.87)/scale;
+    vec3 world=head+position*radius+uElasticOffset*(.18+.82*(.55*(1.-life)+.45*seed.w));
+    vec3 corrected=projectCarCollision(world);
+    corrected.y=max(.045,corrected.y);
+    position+=(corrected-world)/radius;
   }
   gl_FragColor=vec4(position,clamp(life,0.,1.));
 }
@@ -1006,7 +1091,7 @@ function createReferenceSimulation(sphere,seeds,shared){
     const age=seeds[i*4],scale=.32+age*.83;
     for(let k=0;k<3;k++){
       staticSeed[i*4+k]=sphere[i*3+k];
-      initial[i*4+k]=sphere[i*3+k]*scale;
+      initial[i*4+k]=sphere[i*3+k]*scale*.65;
     }
     staticSeed[i*4+3]=seeds[i*4+3];
     initial[i*4+3]=1-age;
@@ -1035,7 +1120,7 @@ function createReferenceSimulation(sphere,seeds,shared){
     const uniforms={
       uState:U(init),uSeed:U(seed),uDelta:U(0),uClock:U(0),uCirculation:U(EFFECT.circulation),uActive:U(EFFECT.count),
       uPath:shared.uPath,uCollisionAtlas:shared.uCollisionAtlas,uCollisionBounds:shared.uCollisionBounds,uCollisionEnabled:shared.uCollisionEnabled,uCollisionPadding:shared.uCollisionPadding,uCarSpacing:shared.uCarSpacing,uCurl:shared.uCurl,uTurb:shared.uTurb,uTwist:shared.uTwist,uFilaments:shared.uFilaments,
-      uProgress:shared.uProgress,uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
+      uProgress:shared.uProgress,uPrevProgress:U(0),uElasticOffset:shared.uElasticOffset,uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
       uPointerDir:shared.uPointerDir,uPointerAmount:shared.uPointerAmount,uPointerRadius:shared.uPointerRadius,
       uPointerStrength:shared.uPointerStrength,uCursorDetract:shared.uCursorDetract,uCursorTime:shared.uCursorTime,uCursorLobes:shared.uCursorLobes
     };
@@ -1043,7 +1128,7 @@ function createReferenceSimulation(sphere,seeds,shared){
       fragmentShader:REFERENCE_SIM_FRAGMENT,depthWrite:false,depthTest:false,toneMapped:false});
     const simScene=new THREE.Scene(),camera=new THREE.Camera(),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
     quad.frustumCulled=false;simScene.add(quad);
-    return {a,b,init,seed,uniforms,scene:simScene,camera,hasFrame:false,clock:0};
+    return {a,b,init,seed,uniforms,scene:simScene,camera,hasFrame:false,clock:0,previousProgress:0};
   }catch(error){
     if(a)a.dispose();if(b)b.dispose();seed.dispose();
     console.warn('Reference curl GPU simulation unavailable; using procedural flow.',error);
@@ -1056,12 +1141,14 @@ function stepReferenceSimulation(dt){
   if(!sim||!EFFECT.referenceFlow){u.uUseSimulation.value=0;return;}
   u.uUseSimulation.value=1;
   if(!EFFECT.idle||EFFECT.speed<=0){
-    u.uSimState.value=sim.hasFrame?sim.a.texture:sim.init;return;
+    u.uSimState.value=sim.hasFrame?sim.a.texture:sim.init;sim.previousProgress=u.uProgress.value;return;
   }
-  const step=Math.min(.045,dt)*EFFECT.speed;
+  const step=Math.min(.085,dt*EFFECT.speed);
   sim.clock+=step;
   sim.uniforms.uDelta.value=step;
   sim.uniforms.uClock.value=sim.clock;
+  sim.uniforms.uPrevProgress.value=sim.previousProgress;
+  sim.previousProgress=u.uProgress.value;
   sim.uniforms.uCirculation.value=EFFECT.circulation;
   sim.uniforms.uActive.value=EFFECT.count;
   sim.uniforms.uState.value=sim.hasFrame?sim.a.texture:sim.init;
@@ -1158,10 +1245,13 @@ void main(){
   float nearest=texture2D(uFront,uv).a;
   if(nearest<.001)discard;
   float depthGap=max(0.,front-nearest);
-  if(depthGap>.43)discard;
-  float weight=vAlpha*sphereZ*(1.-smoothstep(.10,.43,depthGap))*1.85;
-  // Integrate surface normals, not flat particle colors.
-  gl_FragColor=vec4(q.x*weight,-q.y*weight,weight,sphereZ*weight);
+  // Geometric overlap of this sphere with the visible surface, not an
+  // arbitrary deep slab. This is the reference renderer's thickness weighting.
+  float thickness=max(.001,vLiquidRadius*sphereZ);
+  float overlap=max(0.,thickness-depthGap*.60);
+  if(overlap<=.0001)discard;
+  float weight=vAlpha*overlap/max(.004,vLiquidRadius);
+  gl_FragColor=vec4(q.x*weight,-q.y*weight,weight,1.);
 }
 `;
 const LIQUID_RESOLVE_FRAGMENT=`
@@ -1182,12 +1272,18 @@ float sampleShadow(vec3 p){
 void main(){
   vec3 bg=texture2D(uSceneColor,vUv).rgb;
   vec4 front=texture2D(uFront,vUv);
-  vec4 merged=texture2D(uNormals,vUv)*.44;
-  merged+=texture2D(uNormals,vUv+vec2(uLiquidTexel.x,0.))*.14;
-  merged+=texture2D(uNormals,vUv-vec2(uLiquidTexel.x,0.))*.14;
-  merged+=texture2D(uNormals,vUv+vec2(0.,uLiquidTexel.y))*.14;
-  merged+=texture2D(uNormals,vUv-vec2(0.,uLiquidTexel.y))*.14;
-  float alpha=front.a>0.?smoothstep(.07,.75,merged.z):0.;
+  vec4 merged=texture2D(uNormals,vUv);
+  vec4 sum=merged*2.;
+  float total=2.;
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+    if(x==0&&y==0)continue;
+    vec2 uv=vUv+vec2(float(x),float(y))*uLiquidTexel;
+    float d=texture2D(uFront,uv).a;
+    float w=step(.001,d)*exp(-abs(d-front.a)*14.);
+    sum+=texture2D(uNormals,uv)*w;total+=w;
+  }
+  merged=mix(merged,sum/total,.74);
+  float alpha=front.a>0.?smoothstep(.065,.48,merged.z):0.;
   vec3 result=bg;
   if(alpha>.001){
     vec2 xy=merged.xy/max(.001,merged.z);xy*=min(1.,.96/max(.001,length(xy)));
@@ -1199,17 +1295,16 @@ void main(){
     float shadow=sampleShadow(world);
     vec3 L=normalize(uKeyView),R=normalize(uRimView);
     float key=max(0.,dot(N,L)),rim=max(0.,dot(N,R));
-    float fresnel=pow(1.-max(0.,dot(N,V)),4.5);
     float gloss=clamp(uGloss,0.,2.);
-    float spec=pow(max(0.,dot(N,normalize(L+V))),mix(22.,115.,clamp(gloss*.65,0.,1.)));
-    float strip=pow(max(0.,dot(N,normalize(R+V))),38.);
     vec3 paint=mix(uBase,front.rgb,uAutoColor);
-    vec3 transmitted=texture2D(uSceneColor,clamp(vUv+N.xy*.012*(1.-alpha*.45),0.,1.)).rgb;
-    vec3 body=paint*(.26+.74*key*shadow+.22*rim);
-    body=mix(body,transmitted*mix(vec3(.84),paint,.38),.20+.10*fresnel);
-    body+=vec3(1.,.91,.79)*spec*gloss*.85*shadow+vec3(.75,.87,1.)*strip*.42*gloss;
-    body+=vec3(.69,.77,.83)*fresnel*.27*gloss;
-    result=mix(bg,body,alpha*.96);
+    // Pigmented material, not transparent refractive bubbles. Broad studio
+    // diffuse response and soft grazing rim provide shape without glass glints.
+    vec3 body=paint*(.42+.56*key*shadow+.14*rim);
+    body=mix(body,max(body,vec3(.80,.73,.66)),key*.28*shadow);
+    body+=vec3(.72,.82,1.)*rim*.07;
+    float broad=pow(max(0.,dot(N,normalize(L+V))),12.);
+    body+=vec3(.92,.88,.82)*broad*gloss*.12*shadow;
+    result=mix(bg,body,alpha);
   }
   float vig=1.-uVignette*smoothstep(.25,1.12,length((vUv-.5)*1.48));
   gl_FragColor=vec4(max(vec3(0.),result*vig),1.);
@@ -1222,11 +1317,11 @@ function makeLiquidPipeline(g,shared){
     const gl=renderer.getContext();
     if(!renderer.capabilities.isWebGL2||!gl.getExtension('EXT_color_buffer_float'))throw Error('WebGL 2 float surface buffers unavailable');
     const size=renderer.getDrawingBufferSize(new THREE.Vector2());
-    const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y)),w=Math.max(1,Math.floor(W*.64)),h=Math.max(1,Math.floor(H*.64));
+    const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y)),w=Math.max(1,Math.floor(W*.85)),h=Math.max(1,Math.floor(H*.85));
     const opaque=new THREE.WebGLRenderTarget(W,H,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false});
     opaque.depthTexture=new THREE.DepthTexture(W,H,THREE.UnsignedIntType);opaque.depthTexture.minFilter=opaque.depthTexture.magFilter=THREE.NearestFilter;
     const precision={type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false};
-    const front=new THREE.WebGLRenderTarget(w,h,precision);
+    const front=new THREE.WebGLRenderTarget(w,h,{...precision,type:THREE.FloatType});
     const normals=new THREE.WebGLRenderTarget(w,h,{...precision,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false});
     for(const t of [opaque,front,normals]){
       renderer.setRenderTarget(t);
@@ -1256,7 +1351,7 @@ function renderShowroom(){
   const size=renderer.getDrawingBufferSize(new THREE.Vector2());
   const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y));
   if(W!==l.W||H!==l.H){
-    l.W=W;l.H=H;l.w=Math.max(1,Math.floor(W*.64));l.h=Math.max(1,Math.floor(H*.64));
+    l.W=W;l.H=H;l.w=Math.max(1,Math.floor(W*.85));l.h=Math.max(1,Math.floor(H*.85));
     l.opaque.setSize(W,H);l.front.setSize(l.w,l.h);l.normals.setSize(l.w,l.h);
     l.common.uBufferSize.value.set(l.w,l.h);l.resolve.uLiquidTexel.value.set(1/l.w,1/l.h);
   }
@@ -1355,7 +1450,7 @@ function createEffect(){
   g.setDrawRange(0,EFFECT.count);
   const U=x=>({value:x});
   const shared={
-    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uTime:U(0),uFlowClock:U(0),
+    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uElasticOffset:U(v3()),uTime:U(0),uFlowClock:U(0),
     uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
     uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
     uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),uPointLimit:U(9),uLiquidRadiusScale:U(1),
@@ -1415,7 +1510,7 @@ function updateEffect(p,dt){
     flowClock+=dt*EFFECT.speed*EFFECT.circulation;
   }
   const title=titlePose(camera.position,currentLookTarget,camera.aspect);
-  u.uProgress.value=p;u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
+  u.uProgress.value=p;u.uElasticOffset.value.copy(travel.offset);u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
   u.uCollisionEnabled.value=EFFECT.carCollision?1:0;u.uCollisionPadding.value=EFFECT.collisionPadding;
   u.uFilaments.value=EFFECT.filaments;u.uTwist.value=EFFECT.twist;u.uRadius.value=EFFECT.radius;u.uCurl.value=EFFECT.curlScale;
   u.uTurb.value=EFFECT.turbulence;u.uTail.value=EFFECT.tail;u.uSize.value=EFFECT.size;u.uAttract.value=EFFECT.attraction;
@@ -1424,7 +1519,7 @@ function updateEffect(p,dt){
   u.uTitleWidth.value=title.width;u.uTitleHeight.value=title.height;u.uTitleCenter.value.copy(title.center);
   u.uTitleRight.value.copy(title.right);u.uTitleUp.value.copy(title.up);
   u.uPxScale.value=innerHeight*renderer.getPixelRatio()/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)));
-  effect.depth.uniforms.uPxScale.value=keyLight.shadow.mapSize.x/(keyLight.shadow.camera.right-keyLight.shadow.camera.left);
+  effect.depth.uniforms.uPxScale.value=keyLight.shadow.mapSize.x/(keyLight.shadow.camera.right-keyLight.shadow.camera.left)*(EFFECT.liquidSurface?EFFECT.liquidSplat:1);
   effect.lit.uExposure.value=EFFECT.exposure;effect.lit.uShadowStrength.value=EFFECT.shadowStrength;
   effect.title.position.copy(title.center);effect.title.quaternion.copy(camera.quaternion);
   effect.title.scale.set(title.width,title.height,1);
@@ -1454,8 +1549,8 @@ function installParticleControls(){
   const $=s=>document.getElementById(s);
   $('p-toggle').onclick=()=>{$('p-panel').hidden=!$('p-panel').hidden;};
   $('p-count').value=EFFECT.count;$('p-count').onchange=e=>{EFFECT.count=+e.target.value;effect.g.setDrawRange(0,EFFECT.count);};
-  const sliders=[['radius','Radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',.004,.040,.001],['speed','Flow speed',0,2,.01],['circulation','Circulation',0,2.5,.05],
-    ['filaments','Filament splitting',0,2.5,.05],['twist','Vortex twist',0,2.5,.05],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01],['collisionPadding','Surface clearance',.04,.40,.01],['liquidSplat','Liquid cohesion',1,3.5,.05],['liquidGloss','Liquid gloss',0,2,.05],['studioKey','Studio key',0,4,.05],['studioFill','Studio fill',0,2,.05],['studioRim','Studio rim',0,3,.05],['studioTop','Overhead strip',0,2,.05],['studioExposure','Studio exposure',.4,2,.05],['studioReflections','Reflections',0,2.5,.05],['studioVignette','Vignette',0,.4,.01]];
+  const sliders=[['radius','Cloud radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',0,.040,.001],['speed','Flow speed',0,2,.01],['scrollElasticity','Scroll elasticity',0,2,.05],['circulation','Particle lifetime rate',.05,1.0,.01],
+    ['filaments','Filament splitting',0,2.5,.05],['twist','Vortex twist',0,2.5,.05],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01],['collisionPadding','Surface clearance',.04,.40,.01],['liquidSplat','Liquid cohesion',1,3.5,.05],['liquidGloss','Surface sheen',0,2,.05],['studioKey','Studio key',0,4,.05],['studioFill','Studio fill',0,2,.05],['studioRim','Studio rim',0,3,.05],['studioTop','Overhead strip',0,2,.05],['studioExposure','Studio exposure',.4,2,.05],['studioReflections','Reflections',0,2.5,.05],['studioVignette','Vignette',0,.4,.01]];
   for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(2);};$('p-sliders').append(l);}
   $('p-auto-color').onchange=e=>{EFFECT.autoColor=e.target.checked;};
   $('p-color').oninput=e=>{EFFECT.color=e.target.value;effect.lit.uBase.value.set(EFFECT.color).convertSRGBToLinear();EFFECT.autoColor=false;$('p-auto-color').checked=false;};
@@ -1674,10 +1769,9 @@ function installParticleControls(){
         }
       });
       gsap.ticker.add(() => {
-        const now=performance.now(),dt=Math.min(.05,(now-prior)/1000);prior=now;
-        // A single exponentially damped scroll value keeps camera, spline and text synchronized.
-        displayedProgress += (scrollProgress-displayedProgress)*(1-Math.exp(-dt/.31));
-        if(Math.abs(scrollProgress-displayedProgress)<.000025)displayedProgress=scrollProgress;
+        const now=performance.now(),dt=Math.min(.12,(now-prior)/1000);prior=now;
+        // All scene elements follow the same distance-based inertial timeline.
+        displayedProgress=updateScrollTravel(scrollProgress,dt);
         const pos=poseAt(displayedProgress);
         camera.position.set(pos.x,pos.y,pos.z);
         currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
@@ -1688,7 +1782,7 @@ function installParticleControls(){
         updateUI(displayedProgress);
         renderShowroom();
       });
-      window.showroom = {get progress(){return displayedProgress;},get particleSpline(){return particleSpline;},
+      window.showroom = {get progress(){return displayedProgress;},get scrollVelocity(){return travel.velocity;},get particleSpline(){return particleSpline;},
         get particleObject(){return effect.points;},get loadedCars(){return loadedCars;},
         get paintColors(){return paintColors.map(c=>c?.clone().convertLinearToSRGB().getHexString());},
         seek(p){window.scrollTo(0,sat(p)*(document.documentElement.scrollHeight-innerHeight));}};
