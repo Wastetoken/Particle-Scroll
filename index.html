@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>S H O W R O O M — Particle Edition</title>
+  <title>S H O W R O O M // 08 — Particle Edition</title>
 
   <link href="https://api.fontshare.com/v2/css?f[]=clash-display@200,400,600,700&f[]=general-sans@300,400,500&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
@@ -34,6 +34,7 @@
       margin: 0;
       background: #ECECEC;
       overflow-x: hidden;
+      touch-action: pan-y pinch-zoom;
     }
 
     #webgl-container {
@@ -144,7 +145,7 @@
   <div id="ui-layer">
     <div id="info-container" class="car-info">
       <div class="flex items-start gap-4 mt-4">
-        <div id="car-index" class="font-mono text-sm border border-white/30 px-2 py-1">— / —</div>
+        <div id="car-index" class="font-mono text-sm border border-white/30 px-2 py-1">01 / 08</div>
         <p id="car-desc" class="font-body text-sm max-w-sm opacity-80 uppercase">Initializing vehicle data</p>
       </div>
     </div>
@@ -162,53 +163,53 @@
 
   <script>
     const config = {
-      spacing: 42,
+      spacing: 60,
       targetSize: 8
     };
     const carsData = [{
-        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/nissan_s15_drift_free.glb',
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/nissan_s15_drift_free.glb',
         name: 'NISSAN SILVIA S15',
         fallbackPaint: '#e5e4e2',
         desc: 'Spec-R drift build'
       },
       {
-        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/Sil80.glb',
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/Sil80.glb',
         name: 'NISSAN SILEIGHTY',
         fallbackPaint: '#a4ddd5',
         desc: 'Street legend'
       },
       {
-        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/Rx-7FD1.glb',
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/Rx-7FD1.glb',
         name: 'MAZDA RX-7 FD',
         fallbackPaint: '#23252a',
         desc: 'Rotary icon'
       },
       {
-        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/RX-7FD2.glb',
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/RX-7FD2.glb',
         name: 'MAZDA RX-7 FD TRACK',
         fallbackPaint: '#274ab6',
         desc: 'Track aero'
       },
       {
-        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/Mustang.glb',
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/Mustang.glb',
         name: 'FORD MUSTANG',
         fallbackPaint: '#d7c28b',
         desc: 'American muscle'
       },
       {
-        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/280z.glb',
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/280z.glb',
         name: 'DATSUN 280Z',
         fallbackPaint: '#b2b2b2',
         desc: 'Vintage Z'
       },
       {
-        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/180xsWidebody.glb',
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/180xsWidebody.glb',
         name: 'NISSAN 180SX WIDEBODY',
         fallbackPaint: '#b2b2b2',
         desc: 'Rocket Bunny'
       },
       {
-        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/180sx.glb',
+        url: 'https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/180sx.glb',
         name: 'NISSAN 180SX',
         fallbackPaint: '#b2b2b2',
         desc: 'Drift platform'
@@ -216,19 +217,16 @@
     ];
 // One GPU particle body, shared by the visible and directional shadow passes.
 // The path is time-parameterized by the showroom sequence, not by curve length.
-const MOBILE_GPU=matchMedia('(pointer: coarse)').matches||innerWidth<700;
-const PARTICLE_CAPACITY=MOBILE_GPU?128000:252000;
-const GPU_PROFILE={pixelRatio:MOBILE_GPU?1.25:2,liquidScale:MOBILE_GPU?.55:.85,shadowSize:MOBILE_GPU?2048:4096};
 const EFFECT = {
-  count:MOBILE_GPU?80000:252000, radius:0.67, turbulence:0.00,
-  curlScale:0.20, tail:0.04, speed:1.14, size:0.40, attraction:1.00,
-  circulation:0.72, filaments:0.00, twist:2.50, referenceFlow:true,
-  carCollision:true, collisionPadding:0.04, liquidSurface:!MOBILE_GPU, liquidGloss:0.00, liquidSplat:3.50,
-  studioKey:4.00, studioFill:0.35, studioRim:0.35, studioTop:0.25,
-  studioExposure:0.45, studioReflections:0.45, studioVignette:0.17,
+  count:252000, radius:.67, turbulence:0.00,
+  curlScale:.20, tail:.04, speed:1.14, size:.40, attraction:1.00,
+  circulation:.72, filaments:0.00, twist:2.50, referenceFlow:true,
+  carCollision:true, collisionPadding:.04, liquidSurface:true, liquidGloss:0.00, liquidSplat:3.50,
+  studioKey:4.00, studioFill:.35, studioRim:.35, studioTop:.25,
+  studioExposure:.45, studioReflections:.45, studioVignette:.17,
   shadowStrength:1.00, exposure:1.48, color:'#ffffff', idle:true,
   autoColor:true, cursorField:true, cursorRadius:260, cursorPull:1.10,
-  cursorDetract:0.00, cursorDrift:0.25, cursorRecovery:0.30,
+  cursorDetract:0.00, cursorDrift:.25, cursorRecovery:.30,
   scrollElasticity:1.00
 };
 let effect, keyLight, fillLight, rimLight, topLight, ambientLight, poseAt, particleSpline, displayedProgress = 0;
@@ -320,7 +318,7 @@ function extractCarPaint(model,fallback){
 }
 const pointer={target:new THREE.Vector2(),smooth:new THREE.Vector2(),
   velocity:new THREE.Vector2(),previous:new THREE.Vector2(),
-  inside:false,amount:0,initialized:false,clock:0};
+  inside:false,amount:0,initialized:false,clock:0,touchPulseUntil:0};
 const cursorDeflectors=[
   {x:.48,y:.13,r:.36,w:1.18,phase:Math.random()*6.283,speed:.83},
   {x:-.27,y:.53,r:.48,w:.87,phase:Math.random()*6.283,speed:1.17},
@@ -329,25 +327,47 @@ const cursorDeflectors=[
 ];
 const pointerRaycaster=new THREE.Raycaster();
 function installPointerField(){
-  const move=e=>{
-    if(e.pointerType==='touch'||e.target.closest?.('#particle-controls, #loader, button, input, select')){
-      pointer.inside=false;return;
-    }
-    pointer.target.set(e.clientX/Math.max(1,innerWidth)*2-1,1-e.clientY/Math.max(1,innerHeight)*2);
+  const blocked=target=>!!target?.closest?.('#particle-controls, #loader, button, input, select, a');
+  let touchId=null;
+  const setPoint=(x,y)=>{
+    pointer.target.set(x/Math.max(1,innerWidth)*2-1,1-y/Math.max(1,innerHeight)*2);
     if(!pointer.initialized||pointer.amount<.002){
       pointer.smooth.copy(pointer.target);pointer.previous.copy(pointer.target);
       pointer.velocity.set(0,0);pointer.initialized=true;
     }
     pointer.inside=true;
   };
+  const move=e=>{
+    if(e.pointerType==='touch'||touchId!==null)return;
+    if(blocked(e.target)){pointer.inside=false;return;}
+    setPoint(e.clientX,e.clientY);
+  };
+  // Touch events remain alive during native pan-y scrolling, unlike pointermove
+  // which browsers cancel once they claim the gesture. Never preventDefault.
+  const passive={passive:true,capture:true};
+  window.addEventListener('touchstart',e=>{
+    if(touchId!==null||e.touches.length!==1||blocked(e.target))return;
+    const t=e.changedTouches[0];if(!t)return;
+    touchId=t.identifier;pointer.touchPulseUntil=performance.now()+140;setPoint(t.clientX,t.clientY);
+  },passive);
+  window.addEventListener('touchmove',e=>{
+    if(touchId===null)return;
+    if(e.touches.length!==1){touchId=null;pointer.inside=false;pointer.touchPulseUntil=0;return;}
+    for(const t of e.touches)if(t.identifier===touchId){setPoint(t.clientX,t.clientY);break;}
+  },passive);
+  const release=e=>{
+    for(const t of e.changedTouches)if(t.identifier===touchId){touchId=null;pointer.inside=false;break;}
+  };
+  window.addEventListener('touchend',release,passive);
+  window.addEventListener('touchcancel',release,passive);
   window.addEventListener('pointermove',move,{passive:true});
-  document.documentElement.addEventListener('pointerleave',()=>{pointer.inside=false;});
-  window.addEventListener('pointerout',e=>{if(!e.relatedTarget)pointer.inside=false;});
-  window.addEventListener('blur',()=>{pointer.inside=false;});
+  document.documentElement.addEventListener('pointerleave',()=>{if(touchId===null)pointer.inside=false;});
+  window.addEventListener('pointerout',e=>{if(touchId===null&&!e.relatedTarget)pointer.inside=false;});
+  window.addEventListener('blur',()=>{touchId=null;pointer.inside=false;pointer.touchPulseUntil=0;});
 }
 function updatePointerField(dt,u){
-  const active=EFFECT.cursorField&&pointer.inside;
-  const fade=active?.085:Math.max(.025,EFFECT.cursorRecovery);
+  const active=EFFECT.cursorField&&(pointer.inside||performance.now()<pointer.touchPulseUntil);
+  const fade=active?.035:Math.max(.025,EFFECT.cursorRecovery);
   pointer.amount+=(Number(active)-pointer.amount)*(1-Math.exp(-dt/fade));
   if(pointer.amount<.0005&&!active)pointer.amount=0;
   const damping=1-Math.exp(-dt/.055);
@@ -383,7 +403,7 @@ function updatePointerField(dt,u){
   u.uCursorDetract.value=EFFECT.cursorDetract;
   u.uCursorTime.value=t;
 }
-const WRITE = {approach:.12, start:.23, finish:.43, depart:.56, hideStart:.69, hideEnd:.78};
+const WRITE = {approach:.035, start:.10, finish:.32, depart:.40, hideStart:.69, hideEnd:.76};
 function writeState(phase, bounds, lastCar=false){
   const t=ease((phase-WRITE.start)/(WRITE.finish-WRITE.start));
   const left=bounds.x-.105,right=bounds.y+.105;
@@ -419,51 +439,43 @@ function titlePose(position,look,aspect){
   // The title surface and every glyph target share the same aspect-correct transform.
   return {center:c,right:basis.right,up:basis.up,width,height:Math.min(width/4,halfH*.45)};
 }
-// Each exhibit has a deliberately composed shot; the particle path is
-// authored in the car's world frame, not the orbiting camera's angle.
-const HERO_END=.76;
-let showroomShots=[];
-function heroEnd(i){return i===carsData.length-1?1:HERO_END;}
-function hermite3(a,b,va,vb,t){
-  const t2=t*t,t3=t2*t;
-  return a.clone().multiplyScalar(2*t3-3*t2+1)
-    .addScaledVector(va,t3-2*t2+t).addScaledVector(b,-2*t3+3*t2)
-    .addScaledVector(vb,t3-t2);
-}
-function particleHero(i,phase){
-  const shot=showroomShots[i],u=sat(phase/heroEnd(i));
-  const center=shot.center,half=shot.half;
-  // Far-side silhouette -> roof crest -> foreground sweep -> trailing rear.
-  const angle=3.55+u*5.15;
-  const q=v3(center.x+Math.sin(angle)*(half.x+.8),
-    center.y+.32+(half.y+.68)*Math.sin(u*Math.PI)*.84,
-    center.z+Math.cos(angle)*(half.z+.85));
-  q.y=Math.max(.55,q.y);
-  const p=(i+phase)/carsData.length,pose=poseAt(p);
+function routePoint(p){
+  const i=Math.min(carsData.length-1,Math.floor(p*carsData.length));
+  const phase=p*carsData.length-i, car=loadedCars[i], pose=poseAt(p);
   const pos=v3(pose.x,pose.y,pose.z),look=v3(pose.lookX,pose.lookY,pose.lookZ);
+  const basis=cameraBasis(pos,look);
+  const center=v3(car.position.x,1.7,car.position.z);
+  const angle=Math.atan2(pos.z-center.z,pos.x-center.x);
+  const dir=i%2===0?1:-1;
+  // A spiral in the orbiting camera's frame: near side -> far side -> near side.
+  const orbitT=sat(phase/.61);
+  const around=angle+dir*(-.95+orbitT*7.05);
+  const rad=4.45+.75*Math.sin(orbitT*6.283+.6);
+  let q=v3(center.x+Math.cos(around)*rad,1.75+1.12*Math.sin(orbitT*3.14159),center.z+Math.sin(around)*rad);
+  if(camera.aspect<.85){
+    const offset=q.clone().sub(center), across=offset.dot(basis.right);
+    q.addScaledVector(basis.right,-across*(1-camera.aspect/.85)*.68);
+  }
+  // Lift over the roof, then dip into the far-side / occluded pass.
+  q.y+=.65*Math.sin(orbitT*6.283);
   const title=titlePose(pos,look,camera.aspect);
   const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1);
   const sweep=title.center.clone().addScaledVector(title.right,write.x*title.width);
   q.lerp(sweep,write.influence);
+  // During travel, keep the head alongside the dollying camera rather than stranding it at the previous car.
+  if(phase>.73){
+    const bridge=pos.clone().addScaledVector(basis.forward,10.5)
+      .addScaledVector(basis.right,dir*Math.min(2.7,3.7*camera.aspect)*Math.cos((phase-.73)/.27*Math.PI))
+      .addScaledVector(basis.up,.25+Math.sin((phase-.73)/.27*Math.PI)*1.15);
+    q.lerp(bridge,ease((phase-.73)/.14));
+    // Blend into the first orbit position of the next car, continuous at segment boundaries.
+    if(i<carsData.length-1 && phase>.90){
+      const nextP=(i+1)/carsData.length;
+      const next=routePoint(nextP+1e-8);
+      q.lerp(next,ease((phase-.90)/.10));
+    }
+  }
   return q;
-}
-function routePoint(p){
-  const i=Math.min(carsData.length-1,Math.floor(p*carsData.length));
-  const phase=p*carsData.length-i,end=heroEnd(i);
-  if(phase<=end||i===carsData.length-1)return particleHero(i,phase);
-  const t=sat((phase-end)/(1-end)),h=.001;
-  const a=particleHero(i,end),b=particleHero(i+1,0);
-  const va=a.clone().sub(particleHero(i,end-h)).multiplyScalar((1-end)/h);
-  const vb=particleHero(i+1,h).sub(b).multiplyScalar((1-end)/h);
-  const path=hermite3(a,b,va,vb,t);
-  // During the track-to-track dolly keep the cloud in the camera's view
-  // rather than rushing to a preselected point while the camera looks away.
-  const pose=poseAt(p),pos=v3(pose.x,pose.y,pose.z),look=v3(pose.lookX,pose.lookY,pose.lookZ);
-  const basis=cameraBasis(pos,look);
-  const bridge=pos.clone().addScaledVector(basis.forward,7.5)
-    .addScaledVector(basis.right,Math.sin(t*Math.PI*2)*Math.min(1.7,1.5*camera.aspect))
-    .addScaledVector(basis.up,.28+Math.sin(t*Math.PI)*.45);
-  return path.lerp(bridge,.88*Math.pow(Math.sin(t*Math.PI),2));
 }
 // Scroll is an input target, not an instantaneous emitter position.
 // Distance is measured in showroom units, with a small virtual distance
@@ -490,7 +502,7 @@ function sampleEmitter(p,out){
 }
 // Symmetric acceleration and braking. Integrate in small time steps so
 // touchpad impulses, reversals and lower frame rates behave consistently.
-function advanceTravel(state,target,dt,maxSpeed=95,accel=245){
+function advanceTravel(state,target,dt,maxSpeed=120,accel=320){
   const n=Math.max(1,Math.ceil(dt/(1/120))),h=dt/n;
   for(let j=0;j<n;j++){
     const error=target-state.distance;
@@ -536,24 +548,22 @@ function updateScrollTravel(raw,dt){
 }
 function rebuildParticleSpline(){
   if(!effect||!poseAt)return;
-  const knots=[],arc=new Float64Array(SAMPLE_COUNT);
-  let prevPoint=null,prevCamera=null,prevDir=null;
-  const virtualStep=115/(SAMPLE_COUNT-1);
-  for(let i=0;i<SAMPLE_COUNT;i++){
-    const t=i/(SAMPLE_COUNT-1),point=routePoint(t),pose=poseAt(t);
-    const cp=v3(pose.x,pose.y,pose.z),dir=v3(pose.lookX,pose.lookY,pose.lookZ).sub(cp).normalize();
-    point.toArray(effect.pathData,i*4);
-    if(i%3===0||i===SAMPLE_COUNT-1)knots.push(point.clone());
-    if(i>0){
-      const rotation=Math.acos(Math.max(-1,Math.min(1,dir.dot(prevDir))));
-      // The path clock accounts for camera translation AND turning. This
-      // prevents a short particle segment from accelerating a camera shot.
-      arc[i]=arc[i-1]+Math.hypot(point.distanceTo(prevPoint),cp.distanceTo(prevCamera)*1.12,rotation*40,virtualStep);
-    }
-    prevPoint=point;prevCamera=cp;prevDir=dir;
-  }
+  const knots=[];
+  // Uniform time samples preserve alignment with camera keyframes.
+  for(let i=0;i<=768;i++)knots.push(routePoint(i/768));
   particleSpline=new THREE.CatmullRomCurve3(knots,false,'centripetal');
+  for(let i=0;i<SAMPLE_COUNT;i++){
+    const p=particleSpline.getPoint(i/(SAMPLE_COUNT-1));
+    p.toArray(effect.pathData,i*4);
+  }
   effect.pathTex.needsUpdate=true;
+  const arc=new Float64Array(SAMPLE_COUNT),a=effect.pathData;
+  // The virtual metric is equivalent to adding a small timeline dimension.
+  // It prevents rapid camera motion when the particle path briefly stalls.
+  const virtualStep=100/(SAMPLE_COUNT-1);
+  for(let j=1;j<SAMPLE_COUNT;j++){const i=j*4;
+    arc[j]=arc[j-1]+Math.hypot(a[i]-a[i-4],a[i+1]-a[i-3],a[i+2]-a[i-2],virtualStep);
+  }
   travel.arc=arc;travel.length=arc[SAMPLE_COUNT-1];
   travel.distance=pathDistanceAt(displayedProgress);
   travel.headReady=false;
@@ -698,16 +708,16 @@ function buildCarCollisionAtlas(){
   return {texture:tex,bounds,valid:meta.filter((v,i)=>i%4===3&&v>0).length};
 }
 const COLLISION_GLSL=`
-uniform highp sampler2D uCollisionAtlas,uCollisionBounds;
-uniform float uCollisionEnabled,uCollisionPadding,uCarSpacing,uCarCount;
+uniform sampler2D uCollisionAtlas,uCollisionBounds;
+uniform float uCollisionEnabled,uCollisionPadding,uCarSpacing;
 vec4 carDistance(vec3 p){
-  float i=clamp(floor(-p.z/uCarSpacing+.5),0.,uCarCount-1.);
-  vec4 bounds=texture2D(uCollisionBounds,vec2((i+.5)/uCarCount,.5));
+  float i=clamp(floor(-p.z/uCarSpacing+.5),0.,7.);
+  vec4 bounds=texture2D(uCollisionBounds,vec2((i+.5)/8.,.5));
   if(bounds.w<.001)return vec4(0.,1.,0.,2.);
   vec3 q=(p-bounds.xyz)/bounds.w+19.5;
   if(any(lessThan(q,vec3(0.)))||any(greaterThan(q,vec3(39.))))return vec4(0.,1.,0.,2.);
   float z=floor(q.z);
-  vec2 uv=vec2((i*40.+q.x+.5)/(40.*uCarCount),(z*40.+q.y+.5)/1600.);
+  vec2 uv=vec2((i*40.+q.x+.5)/320.,(z*40.+q.y+.5)/1600.);
   vec2 uv2=vec2(uv.x,(min(39.,z+1.)*40.+q.y+.5)/1600.);
   vec4 a=texture2D(uCollisionAtlas,uv),b=texture2D(uCollisionAtlas,uv2);
   vec4 f=mix(a,b,fract(q.z));
@@ -729,14 +739,17 @@ const PARTICLE_VERTEX = `
 attribute vec4 aSeed;
 attribute vec3 aSphere;
 attribute float aIndex;
-uniform highp sampler2D uPath,uGlyph,uPaint;
+uniform sampler2D uHandTexture;
+uniform vec3 uFaceForward,uFaceRight,uFaceUp;
+uniform float uHandReady,uHandSpeed,uHandSize;
+uniform float uTravelDirection;
+uniform sampler2D uPath,uGlyph,uPaint;
 uniform float uProgress,uTime,uRadius,uCurl,uTurb,uTail,uSize,uAttract,uForm,uWrite,uCar,uTitleWidth,uTitleHeight,uPxScale,uShadowPass;
 uniform vec3 uTitleCenter,uTitleRight,uTitleUp;
-uniform vec3 uElasticOffset,uEmitterHead;
+uniform vec3 uElasticOffset;
 uniform float uFlowClock,uFilaments,uTwist,uUseSimulation,uPointLimit,uLiquidRadiusScale;
 varying float vViewDepth,vLiquidRadius;
-uniform highp sampler2D uSimState,uSimInitial;
-uniform float uSimHeight,uSimActive;
+uniform sampler2D uSimState;
 uniform vec3 uPointerOrigin,uPointerDir;
 uniform float uPointerAmount,uPointerRadius,uPointerStrength;
 ${COLLISION_GLSL}
@@ -744,10 +757,10 @@ uniform float uCursorDetract,uCursorTime;
 uniform vec4 uCursorLobes[4];
 varying vec3 vPaint;
 vec3 paintAt(float car){
-  float at=clamp(car,0.,uCarCount-1.);
+  float at=clamp(car,0.,7.);
   float i=floor(at), f=smoothstep(.28,.72,fract(at));
-  vec3 a=texture2D(uPaint,vec2((i+.5)/uCarCount,.5)).rgb;
-  vec3 b=texture2D(uPaint,vec2((min(i+1.,uCarCount-1.)+.5)/uCarCount,.5)).rgb;
+  vec3 a=texture2D(uPaint,vec2((i+.5)/8.,.5)).rgb;
+  vec3 b=texture2D(uPaint,vec2((min(i+1.,7.)+.5)/8.,.5)).rgb;
   return mix(a,b,f);
 }
 vec2 turn90(vec2 q){return vec2(-q.y,q.x);}
@@ -835,76 +848,99 @@ void main(){
   // New parcels enter at the head, travel along the spline's trailing branch,
   // and retire gradually. The life fade hides recycling rather than teleporting
   // visible particles back to the head.
-  vec2 stateUV=vec2((mod(aIndex,512.)+.5)/512.,(floor(aIndex/512.)+.5)/uSimHeight);
-  vec4 sim=vec4(0.);
-  if(uUseSimulation>.5){
-    sim=aIndex<uSimActive?texture2D(uSimState,stateUV):texture2D(uSimInitial,stateUV);
-  }
+  vec4 sim=texture2D(uSimState,vec2((mod(aIndex,512.)+.5)/512.,(floor(aIndex/512.)+.5)/512.));
   float age=uUseSimulation>.5?1.-clamp(sim.w,0.,1.):fract(aSeed.x+uFlowClock);
   float birth=uFlowClock-age;
-  float lag=pow(age,2.45), t=uProgress-lag*uTail;
+  float lag=pow(age,2.45), t=uProgress-lag*uTail*uTravelDirection;
   float lifeFade=uUseSimulation>.5?smoothstep(0.,.18,sim.w):smoothstep(.0,.055,age)*(1.-smoothstep(.77,1.,age));
+  vec3 center=pathAt(uUseSimulation>.5?uProgress:t);
+  vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
+  vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
+  vec3 up=normalize(cross(tangent,side));
+  vec3 parcel=uUseSimulation>.5?sim.xyz:advectParcel(aSphere,age,birth,t);
+  // Unequal stream branches separate in midlife, coil along the tail and
+  // converge again. Their phase, handedness and width intentionally differ.
+  float lane=min(2.,floor(aSeed.w*3.));
+  float hand=lane<.5?1.:(lane<1.5?-1.:.63);
+  float branchPhase=lane*2.19+.37*sin(lane*2.4)+birth*(1.44+lane*.19)
+    +hand*age*(3.9+uTwist*3.8);
+  float split=smoothstep(.10,.36,age)*(1.-smoothstep(.63,.97,age));
+  float branchAmplitude=split*uFilaments*(1.18+.39*sin(birth*1.47+lane*2.7));
+  vec2 strand=vec2(cos(branchPhase),sin(branchPhase+.27*sin(age*7.+lane)))*branchAmplitude;
+  vec3 branch=vec3(strand,.24*split*uFilaments*sin(branchPhase*1.4));
+  // Stretch the filament in its local direction of travel. The dense head
+  // stays compact; outward dispersion depends on individual parcel age.
+  float spread=uRadius*(.60+lag*1.50);
+  // Narrow each branch while it separates, so distinct ribbons emerge.
+  parcel.xy*=mix(1.,.49,split*min(1.,uFilaments*.78));
+  parcel.z*=1.+split*.34;
+  vec3 advected=uUseSimulation>.5?sim.xyz:parcel+branch;
+  vec3 local=(side*advected.x+up*advected.y+tangent*advected.z*.87)*spread;
   float wisps=step(.94,aSeed.w);
-  vec3 p,local;
-  if(uUseSimulation>.5){
-    // The simulation stores world-oriented offsets. No path sampling or
-    // procedural streamline construction is needed in the persistent passes.
-    local=sim.xyz*uRadius;
-    p=uEmitterHead+local;
-  }else{
-    vec3 center=pathAt(t);
-    vec3 tangent=normalize(pathAt(t+.0007)-pathAt(t-.0007)+vec3(.00001));
-    vec3 side=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
-    vec3 up=normalize(cross(tangent,side));
-    vec3 parcel=advectParcel(aSphere,age,birth,t);
-    // Unequal stream branches separate in midlife, coil along the tail and
-    // converge again. Their phase, handedness and width intentionally differ.
-    float lane=min(2.,floor(aSeed.w*3.));
-    float hand=lane<.5?1.:(lane<1.5?-1.:.63);
-    float branchPhase=lane*2.19+.37*sin(lane*2.4)+birth*(1.44+lane*.19)
-      +hand*age*(3.9+uTwist*3.8);
-    float split=smoothstep(.10,.36,age)*(1.-smoothstep(.63,.97,age));
-    float branchAmplitude=split*uFilaments*(1.18+.39*sin(birth*1.47+lane*2.7));
-    vec2 strand=vec2(cos(branchPhase),sin(branchPhase+.27*sin(age*7.+lane)))*branchAmplitude;
-    vec3 branch=vec3(strand,.24*split*uFilaments*sin(branchPhase*1.4));
-    // Stretch the filament in its local direction of travel. The dense head
-    // stays compact; outward dispersion depends on individual parcel age.
-    float spread=uRadius*(.60+lag*1.50);
-    // Narrow each branch while it separates, so distinct ribbons emerge.
-    parcel.xy*=mix(1.,.49,split*min(1.,uFilaments*.78));
-    parcel.z*=1.+split*.34;
-    vec3 advected=parcel+branch;
-    local=(side*advected.x+up*advected.y+tangent*advected.z*.87)*spread;
-    vec3 shedding=(side*strand.x+up*strand.y-tangent*.3)*spread;
-    p=center+local+wisps*(local*.64+shedding*.9);
-  }
+  vec3 shedding=(side*strand.x+up*strand.y-tangent*.3)*spread;
+  // In persistent mode the advection state is a spatial offset from the moving emitter.
+  vec3 p=uUseSimulation>.5?center+sim.xyz*uRadius:center+local+wisps*(local*.64+shedding*.9);
   float elasticWeight=.18+.82*(.55*age+.45*aSeed.w);
   p+=uElasticOffset*elasticWeight;
+  // The hand is made from the same particles, never a separate rendered mesh.
+  // Its wrist overlaps the cloud and emits fresh material into the wake.
+  float laneId=mod(aIndex,11.);
+  float isHand=0.;
+  float isWrist=0.;
+  vec3 handNormal=uFaceForward;
+  if(uHandReady>.001 && laneId<2.){
+    float slot=mod(floor(aIndex/11.)*67.,8192.);
+    vec4 handSample=texture2D(uHandTexture,vec2((mod(slot,128.)+.5)/128.,(floor(slot/128.)+.5)/64.));
+    vec3 wrist=pathAt(uProgress)+uElasticOffset*.56-uFaceForward*uRadius*(.83+.25*uHandSpeed);
+    float scale=uRadius*uHandSize;
+    if(laneId<.5){
+      vec3 q=handSample.xyz;
+      float cuff=smoothstep(-.04,.24,q.z);
+      // A thin liquid skin follows every animated vertex, with irregular splash detail.
+      q.xy+=aSphere.xy*.009*(.4+uHandSpeed);
+      q.z*=1.+uHandSpeed*.16;
+      q.x+=sin(q.z*3.1+aSeed.x*6.28)*uHandSpeed*.015;
+      vec3 target=wrist+(uFaceRight*q.x+uFaceUp*q.y+uFaceForward*q.z)*scale;
+      target+=uElasticOffset*q.z*.16;
+      isHand=uHandReady*handSample.w*cuff;
+      handNormal=normalize(uFaceRight*q.x+uFaceUp*q.y+uFaceForward*.1+vec3(.0001));
+      p=mix(p,target,isHand);
+    }else{
+      // A turbulent, conical wrist source blends into the original parcel positions.
+      float emitAge=fract(aSeed.x+uFlowClock*.78);
+      float ang=aSeed.y*6.283+emitAge*(2.2+uTwist);
+      float rr=(.13+.35*emitAge)*sqrt(aSeed.z)*scale;
+      vec3 wake=wrist+uFaceRight*cos(ang)*rr+uFaceUp*sin(ang)*rr
+        -uFaceForward*emitAge*scale*(.63+uHandSpeed*.8);
+      wake+=uElasticOffset*emitAge*.8;
+      float emission=uHandReady*(1.-smoothstep(.33,.92,emitAge));
+      isWrist=emission;
+      p=mix(p,wake,emission);
+    }
+  }
   p.y=max(.045,p.y);
   // Only a fraction peels from the stream to deposit ink; the main cloud never collapses.
-  float form=0.;
-  if(uForm>.001){
-    float eligible=1.-smoothstep(uAttract*.32-.025,uAttract*.32+.025,aSeed.y);
-    float j=mod(aIndex,32768.);
-    vec3 glyph=texture2D(uGlyph,vec2((mod(j,256.)+.5)/256.,(floor(j/256.)+uCar*128.+.5)/(128.*uCarCount))).xyz;
-    float ahead=uWrite-glyph.x;
-    float localWrite=smoothstep(-.12,-.025,ahead)*(1.-smoothstep(.035,.20,ahead));
-    form=uForm*eligible*localWrite;
-    vec3 goal=uTitleCenter+uTitleRight*glyph.x*uTitleWidth+uTitleUp*glyph.y*uTitleHeight;
-    goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
-    p=mix(p,goal,form);
-  }
-  p=mix(p,distortCursor(p,aSeed.y,form),uUseSimulation>.5?.42:1.);
+  float eligible=1.-smoothstep(uAttract*.32-.025,uAttract*.32+.025,aSeed.y);
+  float j=mod(aIndex,32768.);
+  vec3 glyph=texture2D(uGlyph,vec2((mod(j,256.)+.5)/256.,(floor(j/256.)+uCar*128.+.5)/(128.*8.))).xyz;
+  float ahead=uWrite-glyph.x;
+  float localWrite=smoothstep(-.12,-.025,ahead)*(1.-smoothstep(.035,.20,ahead));
+  float form=uForm*eligible*localWrite*(1.-isHand);
+  vec3 goal=uTitleCenter+uTitleRight*glyph.x*uTitleWidth+uTitleUp*glyph.y*uTitleHeight;
+  goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
+  p=mix(p,goal,form);
+  p=mix(p,distortCursor(p,aSeed.y,form),mix(uUseSimulation>.5?.42:1.,1.,isHand));
   p=projectCarCollision(p);
   p.y=max(.045,p.y);
   vec3 pigment=paintAt(-p.z/uCarSpacing);
   pigment=mix(pigment*.72,min(vec3(1.),pigment*1.18+vec3(.025)),smoothstep(.15,.85,aSeed.w));
-  vPaint=form>.001?mix(pigment,paintAt(uCar),form):pigment;
+  vPaint=mix(pigment,paintAt(uCar),form);
   vWorld=p;
-  vNormal=normalize(mix(normalize(local+vec3(.0001)),normalize(cross(uTitleRight,uTitleUp)),form));
+  vNormal=normalize(mix(mix(normalize(local+vec3(.0001)),handNormal,isHand),normalize(cross(uTitleRight,uTitleUp)),form));
   vForm=form;vSpark=pow(aSeed.z,9.);
-  vAlpha=mix(.90,.88,form)*mix(1.,.58,wisps)*lifeFade;
-  float diameter=mix(.024+.026*pow(aSeed.z,2.),.013+.020*aSeed.z,form)*uSize*mix(.14,1.,lifeFade);
+  lifeFade=mix(lifeFade,1.,max(isHand,isWrist*.85));
+  vAlpha=mix(.90,.88,form)*mix(1.,.58,wisps*(1.-isHand))*lifeFade;
+  float diameter=mix(.024+.026*pow(aSeed.z,2.),.013+.020*aSeed.z,form)*uSize*mix(.14,1.,lifeFade)*mix(1.,1.32,isHand);
   vec4 mv=modelViewMatrix*vec4(p,1.);
   vViewDepth=-mv.z;vLiquidRadius=diameter*.5*uLiquidRadiusScale;
   gl_PointSize=clamp(diameter*uPxScale/mix(max(.15,-mv.z),1.,uShadowPass),.65,uPointLimit);
@@ -1046,30 +1082,31 @@ vec3 curl( in vec3 p, in float noiseTime, in float persistence ) {
 }
 
 `;
-const SIM_WIDTH=512, SIM_HEIGHT=Math.ceil(PARTICLE_CAPACITY/SIM_WIDTH);
+const SIM_SIZE=512;
 const SIM_CURSOR=PARTICLE_VERTEX.slice(PARTICLE_VERTEX.indexOf('vec2 turn90('),PARTICLE_VERTEX.indexOf('varying vec3 vWorld'));
+const SIM_PATH=PARTICLE_VERTEX.slice(PARTICLE_VERTEX.indexOf('vec3 pathAt('),PARTICLE_VERTEX.indexOf('vec3 vortex('));
 const REFERENCE_SIM_FRAGMENT=`
-uniform highp sampler2D uState,uSeed,uInitial;
-uniform float uSimHeight,uPreviousActive,uFrameDelta,uScrollElasticity;
-uniform float uDelta,uClock,uCurl,uTurb,uTwist,uFilaments,uCirculation,uActive,uRadius,uTail;
-uniform vec3 uPointerOrigin,uPointerDir,uElasticOffset,uEmitterHead,uEmitterTangent,uEmitterAcross,uEmitterUp,uEmitterMove;
+uniform sampler2D uState,uSeed,uPath;
+uniform float uDelta,uClock,uCurl,uTurb,uTwist,uFilaments,uCirculation,uActive,uProgress,uPrevProgress,uRadius,uTail;
+uniform vec3 uPointerOrigin,uPointerDir,uElasticOffset;
 uniform float uPointerAmount,uPointerRadius,uPointerStrength,uCursorDetract,uCursorTime;
 uniform vec4 uCursorLobes[4];
 ${REFERENCE_CURL}
 ${SIM_CURSOR}
+${SIM_PATH}
 ${COLLISION_GLSL}
 void main(){
+  vec2 uv=gl_FragCoord.xy/512.;
+  vec4 old=texture2D(uState,uv),seed=texture2D(uSeed,uv);
   float index=floor(gl_FragCoord.x)+floor(gl_FragCoord.y)*512.;
-  if(index>=uActive){gl_FragColor=vec4(0.);return;}
-  vec2 uv=gl_FragCoord.xy/vec2(512.,uSimHeight);
-  // Newly enabled indices must not sample stale, unrendered ping-pong rows.
-  vec4 old=index<uPreviousActive?texture2D(uState,uv):texture2D(uInitial,uv);
-  vec4 seed=texture2D(uSeed,uv);
+  if(index>=uActive){gl_FragColor=old;return;}
   float dt=uDelta;
   float life=old.w-dt*uCirculation*(.90+.20*seed.w);
   vec3 position=old.xyz;
-  vec3 head=uEmitterHead;
-  vec3 tangent=uEmitterTangent,across=uEmitterAcross,up=uEmitterUp;
+  vec3 head=pathAt(uProgress);
+  vec3 tangent=normalize(pathAt(uProgress+.0007)-pathAt(uProgress-.0007)+vec3(.00001));
+  vec3 across=normalize(cross(vec3(0.,1.,0.),tangent)+vec3(.00001));
+  vec3 up=normalize(cross(tangent,across));
   float side=step(.5,seed.w)*2.-1.;
   float radius=max(.12,uRadius);
   if(life<=.001){
@@ -1080,13 +1117,11 @@ void main(){
     position=nozzle*uFilaments+across*seed.x*.24+up*seed.y*.36+tangent*seed.z*.17;
     life=.50+.499*fract(seed.w*21.4131+uClock*.31);
   }else{
-    // Tail controls wake retention; elasticity adds a modest age-dependent
-    // lag even at tail=0. A per-second cap keeps it frame-rate independent.
-    float ageWeight=.25+.75*(1.-life);
-    float retention=clamp(uTail*43.+.095*uScrollElasticity*ageWeight,0.,.82);
-    vec3 move=uEmitterMove/radius*retention;
-    float maxMove=5.0*max(0.,uFrameDelta);
-    position+=move*min(1.,maxMove/max(.0001,length(move)));
+    // Move the reference frame, not the cloud: recently emitted particles
+    // remain in the wake. Limit inherited travel on fast scroll jumps.
+    vec3 move=(pathAt(uPrevProgress)-head)/radius;
+    move*=min(1.,.40/max(.0001,length(move)));
+    position+=move*clamp(uTail*43.,0.,.82);
     float age=1.-life;
     vec3 velocity=curl(position*max(.07,uCurl),uClock*1.30,1.20+age*.35);
     velocity*=min(1.,9./max(.001,length(velocity)));
@@ -1115,7 +1150,7 @@ void main(){
 }
 `;
 function createReferenceSimulation(sphere,seeds,shared){
-  const initial=new Float32Array(SIM_WIDTH*SIM_HEIGHT*4),staticSeed=new Float32Array(initial.length);
+  const initial=new Float32Array(SIM_SIZE*SIM_SIZE*4),staticSeed=new Float32Array(initial.length);
   for(let i=0;i<sphere.length/3;i++){
     const age=seeds[i*4],scale=.32+age*.83;
     for(let k=0;k<3;k++){
@@ -1125,10 +1160,10 @@ function createReferenceSimulation(sphere,seeds,shared){
     staticSeed[i*4+3]=seeds[i*4+3];
     initial[i*4+3]=1-age;
   }
-  const init=particleDataTexture(initial,SIM_WIDTH,SIM_HEIGHT);
-  const seed=particleDataTexture(staticSeed,SIM_WIDTH,SIM_HEIGHT);
+  const init=particleDataTexture(initial,SIM_SIZE,SIM_SIZE);
+  const seed=particleDataTexture(staticSeed,SIM_SIZE,SIM_SIZE);
   // A valid initial texture also serves as the unused sampler in fallback mode.
-  shared.uSimState.value=init;shared.uSimInitial.value=init;
+  shared.uSimState.value=init;
   let a=null,b=null;
   const previous=renderer.getRenderTarget();
   try{
@@ -1140,16 +1175,16 @@ function createReferenceSimulation(sphere,seeds,shared){
     }
     const opts={format:THREE.RGBAFormat,type:THREE.FloatType,depthBuffer:false,stencilBuffer:false,
       minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,generateMipmaps:false};
-    a=new THREE.WebGLRenderTarget(SIM_WIDTH,SIM_HEIGHT,opts);b=new THREE.WebGLRenderTarget(SIM_WIDTH,SIM_HEIGHT,opts);
+    a=new THREE.WebGLRenderTarget(SIM_SIZE,SIM_SIZE,opts);b=new THREE.WebGLRenderTarget(SIM_SIZE,SIM_SIZE,opts);
     for(const rt of [a,b]){
       renderer.setRenderTarget(rt);
       if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('incomplete float framebuffer');
     }
     const U=value=>({value});
     const uniforms={
-      uState:U(init),uSeed:U(seed),uInitial:U(init),uSimHeight:shared.uSimHeight,uPreviousActive:U(0),uFrameDelta:U(0),uScrollElasticity:U(EFFECT.scrollElasticity),uDelta:U(0),uClock:U(0),uCirculation:U(EFFECT.circulation),uActive:U(EFFECT.count),
-      uCollisionAtlas:shared.uCollisionAtlas,uCollisionBounds:shared.uCollisionBounds,uCollisionEnabled:shared.uCollisionEnabled,uCollisionPadding:shared.uCollisionPadding,uCarSpacing:shared.uCarSpacing,uCarCount:shared.uCarCount,uCurl:shared.uCurl,uTurb:shared.uTurb,uTwist:shared.uTwist,uFilaments:shared.uFilaments,
-      uEmitterHead:shared.uEmitterHead,uEmitterTangent:shared.uEmitterTangent,uEmitterAcross:shared.uEmitterAcross,uEmitterUp:shared.uEmitterUp,uEmitterMove:U(v3()),uElasticOffset:shared.uElasticOffset,uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
+      uState:U(init),uSeed:U(seed),uDelta:U(0),uClock:U(0),uCirculation:U(EFFECT.circulation),uActive:U(EFFECT.count),
+      uPath:shared.uPath,uCollisionAtlas:shared.uCollisionAtlas,uCollisionBounds:shared.uCollisionBounds,uCollisionEnabled:shared.uCollisionEnabled,uCollisionPadding:shared.uCollisionPadding,uCarSpacing:shared.uCarSpacing,uCurl:shared.uCurl,uTurb:shared.uTurb,uTwist:shared.uTwist,uFilaments:shared.uFilaments,
+      uProgress:shared.uProgress,uPrevProgress:U(0),uElasticOffset:shared.uElasticOffset,uRadius:shared.uRadius,uTail:shared.uTail,uPointerOrigin:shared.uPointerOrigin,
       uPointerDir:shared.uPointerDir,uPointerAmount:shared.uPointerAmount,uPointerRadius:shared.uPointerRadius,
       uPointerStrength:shared.uPointerStrength,uCursorDetract:shared.uCursorDetract,uCursorTime:shared.uCursorTime,uCursorLobes:shared.uCursorLobes
     };
@@ -1157,7 +1192,7 @@ function createReferenceSimulation(sphere,seeds,shared){
       fragmentShader:REFERENCE_SIM_FRAGMENT,depthWrite:false,depthTest:false,toneMapped:false});
     const simScene=new THREE.Scene(),camera=new THREE.Camera(),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
     quad.frustumCulled=false;simScene.add(quad);
-    return {a,b,init,seed,uniforms,scene:simScene,camera,hasFrame:false,clock:0,previousProgress:0,previousActive:0};
+    return {a,b,init,seed,uniforms,scene:simScene,camera,hasFrame:false,clock:0,previousProgress:0};
   }catch(error){
     if(a)a.dispose();if(b)b.dispose();seed.dispose();
     console.warn('Reference curl GPU simulation unavailable; using procedural flow.',error);
@@ -1176,16 +1211,10 @@ function stepReferenceSimulation(dt){
   sim.clock+=step;
   sim.uniforms.uDelta.value=step;
   sim.uniforms.uClock.value=sim.clock;
-  sampleEmitter(sim.previousProgress,sim.uniforms.uEmitterMove.value).sub(u.uEmitterHead.value);
+  sim.uniforms.uPrevProgress.value=sim.previousProgress;
   sim.previousProgress=u.uProgress.value;
   sim.uniforms.uCirculation.value=EFFECT.circulation;
   sim.uniforms.uActive.value=EFFECT.count;
-  sim.uniforms.uPreviousActive.value=sim.previousActive;
-  sim.uniforms.uFrameDelta.value=dt;
-  sim.uniforms.uScrollElasticity.value=EFFECT.scrollElasticity;
-  // Only rasterize active rows. Target scissor is respected by Three r128.
-  sim.b.scissor.set(0,0,SIM_WIDTH,Math.ceil(EFFECT.count/SIM_WIDTH));
-  sim.b.scissorTest=true;
   sim.uniforms.uState.value=sim.hasFrame?sim.a.texture:sim.init;
   const previous=renderer.getRenderTarget();
   try{
@@ -1193,8 +1222,8 @@ function stepReferenceSimulation(dt){
     renderer.render(sim.scene,sim.camera);
   }finally{renderer.setRenderTarget(previous);}
   [sim.a,sim.b]=[sim.b,sim.a];
-  sim.hasFrame=true;sim.previousActive=EFFECT.count;
-  u.uSimActive.value=sim.previousActive;u.uSimState.value=sim.a.texture;
+  sim.hasFrame=true;
+  u.uSimState.value=sim.a.texture;
 }
 const PARTICLE_FRAGMENT = `
 #include <common>
@@ -1250,7 +1279,7 @@ void main(){
 // nearest particle depth + additive, weighted sprite-normal accumulation.
 // The resolve pass makes the discrete splats read as a connected glossy surface.
 const LIQUID_DEPTH_FRAGMENT=`
-uniform highp sampler2D uOpaqueDepth;
+uniform sampler2D uOpaqueDepth;
 uniform vec2 uBufferSize;
 uniform float uNear,uFar;
 varying vec3 vPaint;
@@ -1266,7 +1295,7 @@ void main(){
 }
 `;
 const LIQUID_NORMAL_FRAGMENT=`
-uniform highp sampler2D uFront,uOpaqueDepth;
+uniform sampler2D uFront,uOpaqueDepth;
 uniform vec2 uBufferSize;
 uniform float uNear,uFar;
 varying float vAlpha,vViewDepth,vLiquidRadius;
@@ -1292,7 +1321,7 @@ void main(){
 const LIQUID_RESOLVE_FRAGMENT=`
 #include <common>
 #include <packing>
-uniform highp sampler2D uSceneColor,uFront,uNormals,uShadowMap;
+uniform sampler2D uSceneColor,uFront,uNormals,uShadowMap;
 uniform vec2 uLiquidTexel;
 uniform mat4 uInvProjection,uCameraWorld,uShadowMatrix;
 uniform vec3 uKeyView,uRimView,uBase;
@@ -1352,7 +1381,7 @@ function makeLiquidPipeline(g,shared){
     const gl=renderer.getContext();
     if(!renderer.capabilities.isWebGL2||!gl.getExtension('EXT_color_buffer_float'))throw Error('WebGL 2 float surface buffers unavailable');
     const size=renderer.getDrawingBufferSize(new THREE.Vector2());
-    const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y)),w=Math.max(1,Math.floor(W*GPU_PROFILE.liquidScale)),h=Math.max(1,Math.floor(H*GPU_PROFILE.liquidScale));
+    const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y)),w=Math.max(1,Math.floor(W*.85)),h=Math.max(1,Math.floor(H*.85));
     const opaque=new THREE.WebGLRenderTarget(W,H,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false});
     opaque.depthTexture=new THREE.DepthTexture(W,H,THREE.UnsignedIntType);opaque.depthTexture.minFilter=opaque.depthTexture.magFilter=THREE.NearestFilter;
     const precision={type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false};
@@ -1386,18 +1415,17 @@ function renderShowroom(){
   const size=renderer.getDrawingBufferSize(new THREE.Vector2());
   const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y));
   if(W!==l.W||H!==l.H){
-    l.W=W;l.H=H;l.w=Math.max(1,Math.floor(W*GPU_PROFILE.liquidScale));l.h=Math.max(1,Math.floor(H*GPU_PROFILE.liquidScale));
+    l.W=W;l.H=H;l.w=Math.max(1,Math.floor(W*.85));l.h=Math.max(1,Math.floor(H*.85));
     l.opaque.setSize(W,H);l.front.setSize(l.w,l.h);l.normals.setSize(l.w,l.h);
     l.common.uBufferSize.value.set(l.w,l.h);l.resolve.uLiquidTexel.value.set(1/l.w,1/l.h);
   }
   const prev=renderer.getRenderTarget(),clear=renderer.getClearColor(new THREE.Color()).clone(),alpha=renderer.getClearAlpha();
   const auto=renderer.autoClear,shadows=renderer.shadowMap.enabled;
+  const mainMat=effect.points.material,write=mainMat.colorWrite;
   try{
-    // The r128 shadow renderer runs first using renderBufferDirect.
-    // Main-pass onBeforeRender then sets draw count to zero, preserving shadows.
-    effect.skipOpaquePoints=true;renderer.autoClear=true;
-    renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);
-    effect.skipOpaquePoints=false;effect.g.setDrawRange(0,EFFECT.count);
+    // Leave points in the scene for their real shadow pass, but not their normal color pass.
+    mainMat.colorWrite=false;renderer.autoClear=true;
+    renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);mainMat.colorWrite=write;
     renderer.shadowMap.enabled=false;renderer.setClearColor(0x000000,0);
     l.common.uPxScale.value=effect.shared.uPxScale.value*(l.h/l.H)*EFFECT.liquidSplat;
     l.common.uLiquidRadiusScale.value=EFFECT.liquidSplat;
@@ -1413,9 +1441,9 @@ function renderShowroom(){
     renderer.setRenderTarget(prev);renderer.render(l.screen,l.screenCam);
   }catch(error){
     console.warn("Liquid rendering failed; restoring particle rendering",error);EFFECT.liquidSurface=false;
-    effect.skipOpaquePoints=false;effect.g.setDrawRange(0,EFFECT.count);renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.shadowMap.enabled=shadows;renderer.render(scene,camera);
+    mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.shadowMap.enabled=shadows;renderer.render(scene,camera);
   }finally{
-    effect.skipOpaquePoints=false;effect.g.setDrawRange(0,EFFECT.count);renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;renderer.shadowMap.enabled=shadows;
+    mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;renderer.shadowMap.enabled=shadows;
   }
 }
 // ------------------------------------------------------------
@@ -1460,21 +1488,225 @@ function updateStudioLighting(x,z){
   renderer.toneMappingExposure=EFFECT.studioExposure;
   for(const m of studioMaterials)if('envMapIntensity'in m)m.envMapIntensity=EFFECT.studioReflections;
 }
+// The supplied animated GLB is only a deformation source. It is never rendered
+// as a solid mesh: its area-weighted surface is sampled into the original fluid.
+const HAND_SAMPLE_COUNT=8192;
+const handData=new Float32Array(HAND_SAMPLE_COUNT*4);
+let handRig=null, handRequest=0, handSpeed=0, handBlend=0;
+let handAxis='auto',handFlip=false,handSize=2.35;
+const handRandom=(()=>{let n=0x917abc;return()=>{n=(Math.imul(n,1664525)+1013904223)>>>0;return n/4294967296;};})();
+function handStatus(text){const el=document.getElementById('hand-status');if(el){el.textContent=text;el.hidden=!text;}}
+function handVertex(record,index,out){
+  const m=record.mesh,g=m.geometry,base=g.attributes.position;
+  out.fromBufferAttribute(base,index);
+  const morph=g.morphAttributes.position,weights=m.morphTargetInfluences;
+  if(morph&&weights){
+    const baseX=out.x,baseY=out.y,baseZ=out.z;
+    for(let j=0;j<morph.length;j++){
+      const w=weights[j]||0;if(!w)continue;
+      const a=morph[j];
+      out.x+=(a.getX(index)-(g.morphTargetsRelative?0:baseX))*w;
+      out.y+=(a.getY(index)-(g.morphTargetsRelative?0:baseY))*w;
+      out.z+=(a.getZ(index)-(g.morphTargetsRelative?0:baseZ))*w;
+    }
+  }
+  if(record.matrices){
+    const si=g.attributes.skinIndex,sw=g.attributes.skinWeight;
+    const ids=record.ids,ws=record.ws;
+    ids[0]=si.getX(index);ids[1]=si.getY(index);ids[2]=si.getZ(index);ids[3]=si.getW(index);
+    ws[0]=sw.getX(index);ws[1]=sw.getY(index);ws[2]=sw.getZ(index);ws[3]=sw.getW(index);
+    record.base.copy(out);out.set(0,0,0);let sum=0;
+    for(let j=0;j<4;j++)if(ws[j]>0&&record.matrices[ids[j]]){
+      record.temp.copy(record.base).applyMatrix4(record.matrices[ids[j]]);
+      out.addScaledVector(record.temp,ws[j]);sum+=ws[j];
+    }
+    if(sum<1e-6)out.copy(record.base).applyMatrix4(m.matrixWorld);
+    else if(Math.abs(sum-1)>1e-4)out.multiplyScalar(1/sum);
+  }else out.applyMatrix4(m.matrixWorld);
+  return out;
+}
+function handMatrices(record){
+  if(!record.matrices)return;
+  const m=record.mesh,s=m.skeleton;
+  for(let j=0;j<s.bones.length;j++){
+    record.matrices[j].copy(m.matrixWorld).multiply(m.bindMatrixInverse)
+      .multiply(s.bones[j].matrixWorld).multiply(s.boneInverses[j]).multiply(m.bindMatrix);
+  }
+}
+function buildHandRig(gltf){
+  const root=gltf.scene;
+  const clip=gltf.animations.find(c=>c.duration>0&&c.tracks.length)||null;
+  const mixer=clip?new THREE.AnimationMixer(root):null;
+  const action=clip?mixer.clipAction(clip):null;
+  if(action){action.setLoop(THREE.LoopOnce,1);action.clampWhenFinished=true;action.play();action.paused=true;action.time=0;mixer.update(0);}
+  root.updateMatrixWorld(true);
+  const records=[],triangles=[],bounds=new THREE.Box3(),a=v3(),b=v3(),c=v3(),ab=v3(),ac=v3();
+  let total=0,wristBone=null;
+  root.traverse(m=>{
+    if(m.isBone&&/wrist|(?:^|[_ .])hand(?:[_ .]|$)/i.test(m.name)&&!wristBone)wristBone=m;
+    if(!m.isMesh||!m.geometry?.attributes?.position)return;
+    const g=m.geometry,position=g.attributes.position,index=g.index;
+    const r={mesh:m,matrices:m.isSkinnedMesh&&g.attributes.skinIndex&&g.attributes.skinWeight?m.skeleton.bones.map(()=>new THREE.Matrix4()):null,
+      ids:new Uint32Array(4),ws:new Float32Array(4),base:v3(),temp:v3(),used:new Map(),vertices:[]};
+    const ri=records.length;records.push(r);handMatrices(r);
+    const rest=new Float32Array(position.count*3);
+    for(let k=0;k<position.count;k++){handVertex(r,k,a);if(!Number.isFinite(a.x+a.y+a.z))throw Error('Invalid hand vertex');a.toArray(rest,k*3);bounds.expandByPoint(a);}
+    r.rest=rest;
+    const count=index?index.count:position.count;
+    for(let j=0;j+2<count;j+=3){
+      const i0=index?index.getX(j):j,i1=index?index.getX(j+1):j+1,i2=index?index.getX(j+2):j+2;
+      a.fromArray(rest,i0*3);b.fromArray(rest,i1*3);c.fromArray(rest,i2*3);
+      const area=ab.subVectors(b,a).cross(ac.subVectors(c,a)).length()*.5;
+      if(area>1e-12&&Number.isFinite(area)){total+=area;triangles.push({ri,i0,i1,i2,end:total});}
+    }
+  });
+  if(!triangles.length||!Number.isFinite(total)||total<=0)throw Error('The GLB has no usable hand surface.');
+  const samples=[];
+  const use=(r,i)=>{if(!r.used.has(i)){r.used.set(i,r.vertices.length);r.vertices.push(i);}return r.used.get(i);};
+  for(let k=0;k<HAND_SAMPLE_COUNT;k++){
+    const p=(k+handRandom())/HAND_SAMPLE_COUNT*total;
+    let lo=0,hi=triangles.length-1;while(lo<hi){const mid=(lo+hi)>>>1;if(triangles[mid].end<p)lo=mid+1;else hi=mid;}
+    const t=triangles[lo],r=records[t.ri],s=Math.sqrt(handRandom()),h=handRandom();
+    samples.push({ri:t.ri,a:use(r,t.i0),b:use(r,t.i1),c:use(r,t.i2),wa:1-s,wb:s*(1-h),wc:s*h});
+  }
+  // Shuffle once so any particle count still samples the entire hand.
+  for(let j=samples.length-1;j>0;j--){const k=Math.floor(handRandom()*(j+1));[samples[j],samples[k]]=[samples[k],samples[j]];}
+  for(const r of records)r.deformed=new Float32Array(r.vertices.length*3);
+  const rig={root,records,samples,bounds,wristBone,mixer,action,clip,phase:0,playing:false,direction:1,lastPhase:-1,
+    dirty:true,clock:0,basisX:v3(),basisY:v3(),basisZ:v3(),anchor:v3(),scale:1};
+  orientHand(rig);
+  return rig;
+}
+function orientHand(rig){
+  const size=rig.bounds.getSize(v3()),center=rig.bounds.getCenter(v3());
+  const axis=handAxis==='auto'?(size.x>=size.y&&size.x>=size.z?'x':size.y>=size.z?'y':'z'):handAxis;
+  const z=rig.basisZ.set(0,0,0);z[axis]=1;
+  let wristAtMin=true;
+  if(rig.wristBone){
+    const w=rig.wristBone.getWorldPosition(v3());wristAtMin=w[axis]<=center[axis];
+  }else{
+    // Estimate the narrower end of the mesh; expose manual flip for ambiguous poses.
+    let low=0,high=0,nl=0,nh=0;
+    for(const r of rig.records)for(let i=0;i<r.rest.length;i+=3){
+      const p=v3().fromArray(r.rest,i),t=(p[axis]-rig.bounds.min[axis])/Math.max(1e-7,size[axis]);
+      const dist=p.sub(center);dist[axis]=0;
+      if(t<.22){low+=dist.lengthSq();nl++;}
+      if(t>.78){high+=dist.lengthSq();nh++;}
+    }
+    wristAtMin=low/Math.max(1,nl)<=high/Math.max(1,nh);
+  }
+  if(handFlip)wristAtMin=!wristAtMin;
+  if(!wristAtMin)z.negate();
+  const up=Math.abs(z.y)>.85?v3(0,0,1):v3(0,1,0);
+  rig.basisX.crossVectors(up,z).normalize();rig.basisY.crossVectors(z,rig.basisX).normalize();
+  rig.anchor.copy(center);rig.anchor[axis]=wristAtMin?rig.bounds.min[axis]:rig.bounds.max[axis];
+  rig.scale=1/Math.max(1e-7,size[axis]);rig.dirty=true;
+}
+function sampleAnimatedHand(rig,u){
+  rig.root.updateMatrixWorld(true);
+  const p=v3();
+  for(const r of rig.records){
+    handMatrices(r);
+    for(let j=0;j<r.vertices.length;j++){
+      handVertex(r,r.vertices[j],p).sub(rig.anchor);
+      const i=j*3;
+      r.deformed[i]=p.dot(rig.basisX)*rig.scale;
+      r.deformed[i+1]=p.dot(rig.basisY)*rig.scale;
+      r.deformed[i+2]=p.dot(rig.basisZ)*rig.scale;
+    }
+  }
+  for(let i=0;i<rig.samples.length;i++){
+    const s=rig.samples[i],a=rig.records[s.ri].deformed,j=i*4;
+    for(let k=0;k<3;k++)handData[j+k]=a[s.a*3+k]*s.wa+a[s.b*3+k]*s.wb+a[s.c*3+k]*s.wc;
+    handData[j+3]=1;
+  }
+  u.uHandTexture.value.needsUpdate=true;
+  rig.dirty=false;rig.lastPhase=rig.phase;
+}
+function updateHand(dt,u){
+  const speed=sat(Math.abs(travel.velocity)/38);
+  handSpeed+=(speed-handSpeed)*(1-Math.exp(-dt/.18));
+  handBlend+=((handRig?1:0)-handBlend)*(1-Math.exp(-dt/.23));
+  u.uHandSpeed.value=handSpeed;u.uHandReady.value=handBlend;u.uHandSize.value=handSize;
+  const r=handRig;if(!r)return;
+  if(r.playing&&r.clip){
+    r.phase=sat(r.phase+r.direction*dt*(.80+handSpeed*.75)/Math.max(.12,r.clip.duration));
+    if((r.direction>0&&r.phase>=1)||(r.direction<0&&r.phase<=0))r.playing=false;
+  }
+  r.clock+=dt;
+  if(r.dirty||Math.abs(r.phase-r.lastPhase)>1e-5&&r.clock>=1/(matchMedia('(pointer: coarse)').matches?24:40)){
+    if(r.action){r.action.time=r.phase*Math.max(0,r.clip.duration-1e-5);r.mixer.update(0);}
+    sampleAnimatedHand(r,u);r.clock=0;
+  }
+}
+function triggerHand(){
+  const r=handRig;if(!r||!r.clip)return;
+  // A second tap during an active action does not reset or loop it.
+  if(r.playing)return;
+  // Each tap plays exactly one traversal, holding its endpoint. The next tap
+  // reverses the authored motion rather than teleporting back to the first frame.
+  r.direction=r.phase>=.999?-1:1;r.playing=true;r.dirty=true;
+}
+function installHandGestures(){
+  let start=null,lastTouch=0;
+  const blocked=e=>e.target?.closest?.('#particle-controls,#hand-picker,#loader,button,input,select,a');
+  window.addEventListener('click',e=>{if(!blocked(e)&&performance.now()-lastTouch>650)triggerHand();},{passive:true});
+  window.addEventListener('touchstart',e=>{
+    if(blocked(e)||e.touches.length!==1){start=null;return;}const t=e.changedTouches[0];
+    start={id:t.identifier,x:t.clientX,y:t.clientY,time:performance.now()};
+  },{passive:true});
+  window.addEventListener('touchmove',e=>{if(start){const t=Array.from(e.touches).find(t=>t.identifier===start.id);if(!t||Math.hypot(t.clientX-start.x,t.clientY-start.y)>14)start=null;}},{passive:true});
+  window.addEventListener('touchend',e=>{if(start){const t=Array.from(e.changedTouches).find(t=>t.identifier===start.id);if(t&&Math.hypot(t.clientX-start.x,t.clientY-start.y)<14&&performance.now()-start.time<650){lastTouch=performance.now();triggerHand();}}start=null;},{passive:true});
+  window.addEventListener('touchcancel',()=>{start=null;},{passive:true});
+}
+function makeHandLoader(){
+  const l=new THREE.GLTFLoader(),draco=new THREE.DRACOLoader();
+  draco.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/');l.setDRACOLoader(draco);
+  return {l,draco};
+}
+function acceptHand(gltf,token){
+  if(token!==handRequest)return;
+  try{const r=buildHandRig(gltf);handRig=r;handBlend=0;sampleAnimatedHand(r,effect.shared);handStatus(r.clip?'Hand loaded • tap to animate':'Hand loaded • no animation clip');document.getElementById('hand-picker').hidden=true;}
+  catch(e){console.error(e);handStatus('Hand error: '+e.message);}
+}
+async function loadHandFile(file){
+  if(!file)return;const token=++handRequest;handStatus('Loading hand…');
+  const {l,draco}=makeHandLoader();
+  try{const bytes=await file.arrayBuffer();l.parse(bytes,'',g=>{draco.dispose();acceptHand(g,token);},e=>{draco.dispose();if(token===handRequest)handStatus('Unable to read hand GLB');console.error(e);});}
+  catch(e){draco.dispose();if(token===handRequest)handStatus('Unable to open hand GLB');}
+}
+function installHandControls($){
+  const picker=document.createElement('button');picker.id='hand-picker';picker.textContent='LOAD HAND GLB';
+  picker.style.cssText='position:fixed;top:58px;right:22px;z-index:39;background:#212326e8;color:white;border:1px solid #fff4;padding:9px 12px;font:11px monospace;';
+  const status=document.createElement('div');status.id='hand-status';status.hidden=true;status.style.cssText='font:10px monospace;white-space:normal;color:#e4e7eb;padding:4px;';$('p-panel').append(status);
+  document.body.append(picker);picker.onclick=$('hand-load').onclick=()=>$('hand-file').click();
+  $('hand-file').onchange=e=>loadHandFile(e.target.files[0]);
+  $('hand-axis').onchange=e=>{handAxis=e.target.value;if(handRig)orientHand(handRig);};
+  $('hand-flip').onchange=e=>{handFlip=e.target.checked;if(handRig)orientHand(handRig);};
+  $('hand-size').oninput=e=>handSize=+e.target.value;
+  // Load the optimized remote hand automatically, even when the HTML is opened locally.
+  const token=++handRequest,{l,draco}=makeHandLoader();
+  picker.textContent='LOADING HAND…';
+  l.load('https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/hand_animation.glb',g=>{draco.dispose();acceptHand(g,token);if(!handRig)picker.textContent='LOAD HAND GLB';},undefined,e=>{
+    draco.dispose();if(token===handRequest&&!handRig){picker.textContent='LOAD HAND GLB';handStatus('Remote hand failed; select a local GLB.');console.warn('Hand GLB unavailable',e);}
+  });
+}
+
 function createEffect(){
   const pathData=new Float32Array(SAMPLE_COUNT*4),pathTex=particleDataTexture(pathData,SAMPLE_COUNT,1);
   const glyphs=createGlyphs();
   let colliders;
   try{colliders=buildCarCollisionAtlas();}catch(error){console.warn('Car collision capture failed',error);EFFECT.carCollision=false;
-    const empty=new Uint8Array(4),tex=new THREE.DataTexture(empty,1,1,THREE.RGBAFormat);tex.needsUpdate=true;
-    colliders={texture:tex,bounds:particleDataTexture(new Float32Array(carsData.length*4),carsData.length,1),valid:0};
+    const empty=new Uint8Array(320*1600*4),tex=new THREE.DataTexture(empty,320,1600,THREE.RGBAFormat);tex.needsUpdate=true;
+    colliders={texture:tex,bounds:particleDataTexture(new Float32Array(32),8,1),valid:0};
   }
-  const paletteData=new Float32Array(carsData.length*4);
+  const paletteData=new Float32Array(32);
   for(let k=0;k<carsData.length;k++){
     const col=paintColors[k]||new THREE.Color(carsData[k].fallbackPaint).convertSRGBToLinear();
     paletteData.set([col.r,col.g,col.b,1],k*4);
   }
-  const paletteTex=particleDataTexture(paletteData,carsData.length,1);
-  const n=PARTICLE_CAPACITY, pos=new Float32Array(n*3),seeds=new Float32Array(n*4),sphere=new Float32Array(n*3),indices=new Float32Array(n);
+  const paletteTex=particleDataTexture(paletteData,8,1);
+  const n=252000, pos=new Float32Array(n*3),seeds=new Float32Array(n*4),sphere=new Float32Array(n*3),indices=new Float32Array(n);
   for(let i=0;i<n;i++){
     for(let k=0;k<4;k++)seeds[4*i+k]=random();
     const z=random()*2-1,a=random()*Math.PI*2,r=Math.pow(random(),.46),h=Math.sqrt(1-z*z)*r;
@@ -1486,8 +1718,10 @@ function createEffect(){
   g.setDrawRange(0,EFFECT.count);
   const U=x=>({value:x});
   const shared={
-    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uCarCount:U(carsData.length),uProgress:U(0),uEmitterHead:U(v3()),uEmitterTangent:U(v3(1)),uEmitterAcross:U(v3(0,0,1)),uEmitterUp:U(v3(0,1,0)),uElasticOffset:U(v3()),uTime:U(0),uFlowClock:U(0),
-    uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uSimInitial:U(null),uSimHeight:U(SIM_HEIGHT),uSimActive:U(0),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
+    uFaceForward:U(v3(0,0,1)),uFaceRight:U(v3(1,0,0)),uFaceUp:U(v3(0,1,0)),uTravelDirection:U(1),
+    uHandTexture:U(particleDataTexture(handData,128,64)),uHandReady:U(0),uHandSpeed:U(0),uHandSize:U(2.35),
+    uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uElasticOffset:U(v3()),uTime:U(0),uFlowClock:U(0),
+    uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
     uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
     uTitleWidth:U(1),uTitleHeight:U(1),uTitleCenter:U(v3()),uTitleRight:U(v3(1)),uTitleUp:U(v3(0,1)),uPxScale:U(1),uShadowPass:U(0),uPointLimit:U(9),uLiquidRadiusScale:U(1),
     uPointerOrigin:U(v3()),uPointerDir:U(v3(0,0,-1)),uPointerAmount:U(0),uPointerRadius:U(0),uPointerStrength:U(EFFECT.cursorPull),
@@ -1503,10 +1737,7 @@ function createEffect(){
   const depth=new THREE.ShaderMaterial({uniforms:{...shared,uPxScale:U(2048/32),uShadowPass:U(1)},vertexShader:PARTICLE_VERTEX,fragmentShader:PARTICLE_DEPTH_FRAGMENT,
     depthTest:true,depthWrite:true,blending:THREE.NoBlending,toneMapped:false});
   const points=new THREE.Points(g,material);points.frustumCulled=false;points.castShadow=true;points.receiveShadow=true;points.customDepthMaterial=depth;
-  points.renderOrder=5;
-  points.onBeforeRender=()=>{if(effect&&effect.skipOpaquePoints)g.setDrawRange(0,0);};
-  points.onAfterRender=()=>{if(effect&&effect.skipOpaquePoints)g.setDrawRange(0,EFFECT.count);};
-  scene.add(points);
+  points.renderOrder=5;scene.add(points);
   const titleUniforms={uMask:U(glyphs.list[0]),uWrite:shared.uWrite,uOpacity:U(0)};
   const title=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.ShaderMaterial({uniforms:titleUniforms,transparent:true,depthWrite:false,depthTest:false,
     vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
@@ -1524,7 +1755,7 @@ function createEffect(){
   title.renderOrder=4;title.frustumCulled=false;scene.add(title);
   effect={pathData,pathTex,glyphs,points,g,shared,lit,depth,title,titleUniforms,paletteTex,sim:null,colliders};
   effect.sim=createReferenceSimulation(sphere,seeds,shared);
-  effect.liquid=EFFECT.liquidSurface?makeLiquidPipeline(g,shared):null;
+  effect.liquid=makeLiquidPipeline(g,shared);
   rebuildParticleSpline();
 }
 function setLightUniforms(){
@@ -1540,7 +1771,36 @@ function setLightUniforms(){
 }
 function pointsShadowEnabled(){return !!(effect&&effect.points.castShadow&&renderer.shadowMap.enabled);}
 let eddyTime=0, flowClock=0;
-const emitterBefore=v3(),emitterAfter=v3(),emitterUpAxis=v3(0,1,0);
+const faceFrame={q:new THREE.Quaternion(),goal:new THREE.Quaternion(),matrix:new THREE.Matrix4(),
+  a:v3(),b:v3(),forward:v3(),right:v3(),up:v3(),worldUp:v3(0,1,0),direction:1,ready:false};
+function updateFaceFrame(p,dt,u){
+  const f=faceFrame;
+  // Arc-length lookahead avoids noisy changes on closely spaced spline samples.
+  if(Math.abs(travel.velocity)>.12)f.direction=Math.sign(travel.velocity);
+  const d=pathDistanceAt(p),span=.85;
+  sampleEmitter(progressAtDistance(d-span),f.a);
+  sampleEmitter(progressAtDistance(d+span),f.b);
+  f.forward.copy(f.b).sub(f.a);
+  if(f.forward.lengthSq()>1e-8){
+    f.forward.normalize().multiplyScalar(f.direction);
+    // Use a stable perpendicular when flying almost vertically.
+    f.right.crossVectors(f.worldUp,f.forward);
+    if(f.right.lengthSq()<.0025){
+      f.right.set(1,0,0).applyQuaternion(f.q);
+      f.right.addScaledVector(f.forward,-f.right.dot(f.forward));
+      if(f.right.lengthSq()<1e-6)f.right.crossVectors(v3(0,0,1),f.forward);
+    }
+    f.right.normalize();f.up.crossVectors(f.forward,f.right).normalize();
+    f.matrix.makeBasis(f.right,f.up,f.forward);
+    f.goal.setFromRotationMatrix(f.matrix);
+    if(!f.ready){f.q.copy(f.goal);f.ready=true;}
+    else f.q.slerp(f.goal,1-Math.exp(-Math.max(0,dt)/.16));
+  }
+  u.uFaceRight.value.set(1,0,0).applyQuaternion(f.q);
+  u.uFaceUp.value.set(0,1,0).applyQuaternion(f.q);
+  u.uFaceForward.value.set(0,0,1).applyQuaternion(f.q);
+  u.uTravelDirection.value=f.direction;
+}
 function updateEffect(p,dt){
   if(!effect)return;
   const i=Math.min(carsData.length-1,Math.floor(p*carsData.length)),phase=p*carsData.length-i;
@@ -1550,17 +1810,7 @@ function updateEffect(p,dt){
     flowClock+=dt*EFFECT.speed*EFFECT.circulation;
   }
   const title=titlePose(camera.position,currentLookTarget,camera.aspect);
-  u.uProgress.value=p;
-  sampleEmitter(p,u.uEmitterHead.value);
-  sampleEmitter(p-.0007,emitterBefore);sampleEmitter(p+.0007,emitterAfter);
-  u.uEmitterTangent.value.copy(emitterAfter).sub(emitterBefore);
-  if(u.uEmitterTangent.value.lengthSq()<1e-10)u.uEmitterTangent.value.set(1,0,0);
-  u.uEmitterTangent.value.normalize();
-  u.uEmitterAcross.value.crossVectors(emitterUpAxis,u.uEmitterTangent.value);
-  if(u.uEmitterAcross.value.lengthSq()<1e-10)u.uEmitterAcross.value.set(1,0,0);
-  u.uEmitterAcross.value.normalize();
-  u.uEmitterUp.value.crossVectors(u.uEmitterTangent.value,u.uEmitterAcross.value).normalize();
-  u.uElasticOffset.value.copy(travel.offset);u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
+  u.uProgress.value=p;u.uElasticOffset.value.copy(travel.offset);u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
   u.uCollisionEnabled.value=EFFECT.carCollision?1:0;u.uCollisionPadding.value=EFFECT.collisionPadding;
   u.uFilaments.value=EFFECT.filaments;u.uTwist.value=EFFECT.twist;u.uRadius.value=EFFECT.radius;u.uCurl.value=EFFECT.curlScale;
   u.uTurb.value=EFFECT.turbulence;u.uTail.value=EFFECT.tail;u.uSize.value=EFFECT.size;u.uAttract.value=EFFECT.attraction;
@@ -1577,6 +1827,8 @@ function updateEffect(p,dt){
   effect.titleUniforms.uOpacity.value=write.opacity;
   effect.title.visible=phase>=WRITE.start&&write.opacity>.001;
   effect.lit.uAutoColor.value=EFFECT.autoColor?1:0;
+  updateFaceFrame(p,dt,u);
+  updateHand(dt,u);
   updatePointerField(dt,u);
   stepReferenceSimulation(dt);
   setLightUniforms();
@@ -1584,6 +1836,10 @@ function updateEffect(p,dt){
 function installParticleControls(){
   const panel=document.createElement('div');panel.id='particle-controls';panel.innerHTML=`
   <button id="p-toggle">PARTICLES ▾</button><div id="p-panel" hidden>
+  <label>Hand GLB <input id="hand-file" type="file" accept=".glb,model/gltf-binary" hidden><button id="hand-load" type="button">Load</button></label>
+  <label>Hand axis <select id="hand-axis"><option value="auto">Auto</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select></label>
+  <label>Flip wrist <input id="hand-flip" type="checkbox"></label>
+  <label>Hand size <input type="range" id="hand-size" min="1.1" max="4" value="2.35" step=".05"></label>
   <label>Count <select id="p-count"><option value="40000">40k</option><option value="80000">80k</option><option value="128000">128k</option><option value="180000">180k</option><option value="252000">252k</option></select></label>
   <div id="p-sliders"></div>
   <label>Match vehicle paint <input type="checkbox" id="p-auto-color" checked></label>
@@ -1598,21 +1854,16 @@ function installParticleControls(){
   document.body.append(panel);
   const $=s=>document.getElementById(s);
   $('p-toggle').onclick=()=>{$('p-panel').hidden=!$('p-panel').hidden;};
-  for(const opt of [...$('p-count').options])if(+opt.value>PARTICLE_CAPACITY)opt.remove();
-  $('p-count').value=EFFECT.count;
-  $('p-count').onchange=e=>{EFFECT.count=Math.min(PARTICLE_CAPACITY,+e.target.value);effect.g.setDrawRange(0,EFFECT.count);};
+  installHandControls($);
+  $('p-count').value=EFFECT.count;$('p-count').onchange=e=>{EFFECT.count=+e.target.value;effect.g.setDrawRange(0,EFFECT.count);};
   const sliders=[['radius','Cloud radius',.35,2.4,.01],['turbulence','Turbulence',0,2.3,.01],['curlScale','Curl scale',.2,3,.01],['tail','Tail length',0,.040,.001],['speed','Flow speed',0,2,.01],['scrollElasticity','Scroll elasticity',0,2,.05],['circulation','Particle lifetime rate',.05,1.0,.01],
     ['filaments','Filament splitting',0,2.5,.05],['twist','Vortex twist',0,2.5,.05],['size','Particle size',.4,2.4,.01],['attraction','Text attraction',0,1,.01],['shadowStrength','Shadow receive',0,1,.01],['exposure','Brightness',.3,2.5,.01],['cursorRadius','Cursor radius (px)',24,260,1],['cursorPull','Cursor attraction',0,2.5,.05],['cursorDetract','Lobe repulsion',0,2.5,.05],['cursorDrift','Lobe drift speed',0,2.5,.05],['cursorRecovery','Recovery (s)',.03,.80,.01],['collisionPadding','Surface clearance',.04,.40,.01],['liquidSplat','Liquid cohesion',1,3.5,.05],['liquidGloss','Surface sheen',0,2,.05],['studioKey','Studio key',0,4,.05],['studioFill','Studio fill',0,2,.05],['studioRim','Studio rim',0,3,.05],['studioTop','Overhead strip',0,2,.05],['studioExposure','Studio exposure',.4,2,.05],['studioReflections','Reflections',0,2.5,.05],['studioVignette','Vignette',0,.4,.01]];
-  for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(k==="tail"?3:2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(k==="tail"?3:2);};$('p-sliders').append(l);}
+  for(const [k,label,min,max,step] of sliders){const l=document.createElement('label');l.innerHTML=`<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${EFFECT[k]}"><output>${EFFECT[k].toFixed(2)}</output>`;let input=l.querySelector('input');input.oninput=()=>{EFFECT[k]=+input.value;l.querySelector('output').textContent=EFFECT[k].toFixed(2);};$('p-sliders').append(l);}
   $('p-auto-color').onchange=e=>{EFFECT.autoColor=e.target.checked;};
   $('p-color').oninput=e=>{EFFECT.color=e.target.value;effect.lit.uBase.value.set(EFFECT.color).convertSRGBToLinear();EFFECT.autoColor=false;$('p-auto-color').checked=false;};
   $('p-liquid').checked=EFFECT.liquidSurface;
-  $('p-liquid').disabled=!renderer.capabilities.isWebGL2||!renderer.getContext().getExtension('EXT_color_buffer_float');
-  $('p-liquid').onchange=e=>{
-    if(e.target.checked&&!effect.liquid)effect.liquid=makeLiquidPipeline(effect.g,effect.shared);
-    EFFECT.liquidSurface=e.target.checked&&!!effect.liquid;
-    e.target.checked=EFFECT.liquidSurface;
-  };
+  $('p-liquid').disabled=!effect.liquid;
+  $('p-liquid').onchange=e=>EFFECT.liquidSurface=e.target.checked&&!!effect.liquid;
   $('p-car-collision').checked=EFFECT.carCollision;
   $('p-car-collision').disabled=!effect.colliders.valid;
   $('p-car-collision').onchange=e=>EFFECT.carCollision=e.target.checked;
@@ -1631,17 +1882,16 @@ function installParticleControls(){
     let scrollProgress = 0;
 
     function init() {
-      document.title="S H O W R O O M // "+String(carsData.length).padStart(2,"0")+" — Particle Edition";
       scene = new THREE.Scene();
       scene.background = new THREE.Color(0xe8e9eb);
-      scene.fog = new THREE.FogExp2(0xe8e9eb, 0.018);
+      scene.fog = new THREE.FogExp2(0xe8e9eb, 0.006);
       camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1000);
       camera.position.set(12 * 0.7, 2.5, 12 * 0.7);
       renderer = new THREE.WebGLRenderer({
         antialias: true
       });
       renderer.setSize(innerWidth, innerHeight);
-      renderer.setPixelRatio(Math.min(devicePixelRatio, GPU_PROFILE.pixelRatio));
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
       renderer.outputEncoding = THREE.sRGBEncoding;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.1;
@@ -1655,7 +1905,7 @@ function installParticleControls(){
       const key = new THREE.DirectionalLight(0xfff7ef, EFFECT.studioKey);
       key.position.set(12, 18, 10);
       key.castShadow = true;
-      key.shadow.mapSize.set(GPU_PROFILE.shadowSize,GPU_PROFILE.shadowSize);
+      key.shadow.mapSize.set(innerWidth<700?2048:4096,innerWidth<700?2048:4096);
       key.shadow.radius = 4;
       keyLight=key; scene.add(key); scene.add(key.target);
       Object.assign(key.shadow.camera,{left:-15,right:15,top:15,bottom:-15,near:1,far:65});
@@ -1670,7 +1920,7 @@ function installParticleControls(){
       top.position.set(0, 25, 0);
       topLight=top; scene.add(top); scene.add(top.target);
       const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(200, Math.max(1000,carsData.length*config.spacing+300)),
+        new THREE.PlaneGeometry(200, 1000),
         new THREE.MeshStandardMaterial({
           color: 0xe0e2e4,
           roughness: 0.38,
@@ -1678,27 +1928,19 @@ function installParticleControls(){
         })
       );
       floor.rotation.x = -Math.PI / 2;
-      floor.position.z = -(carsData.length-1)*config.spacing/2;
+      floor.position.z = -250;
       floor.receiveShadow = true;
       scene.add(floor);studioMaterials.add(floor.material);
       loadCars();
-      let lastViewportWidth=window.innerWidth;
+      let layoutWidth=innerWidth;
       window.addEventListener('resize', () => {
-        const width=window.innerWidth,height=window.innerHeight;
-        const widthChanged=width!==lastViewportWidth;
-        lastViewportWidth=width;
-        // Always update the actual viewport. Mobile browser chrome can change
-        // height every few frames mid-scroll; it must not restart the path.
-        camera.aspect = width / Math.max(1,height);
+        camera.aspect = innerWidth / innerHeight;
         camera.updateProjectionMatrix();
-        renderer.setSize(width,height);
-        const touchDevice=matchMedia('(pointer: coarse)').matches||
-          (navigator.maxTouchPoints>0&&matchMedia('(hover: none)').matches);
-        if(effect&&(!touchDevice||widthChanged)){
-          buildCameraPath();rebuildParticleSpline();
-          const pos=poseAt(displayedProgress);
-          camera.position.set(pos.x,pos.y,pos.z);
-          currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
+        renderer.setSize(innerWidth, innerHeight);
+        const widthChanged=Math.abs(innerWidth-layoutWidth)>1;
+        layoutWidth=innerWidth;
+        if(!matchMedia('(pointer: coarse)').matches||widthChanged){
+          rebuildParticleSpline();
           if(typeof ScrollTrigger!=='undefined')ScrollTrigger.refresh();
         }
       });
@@ -1750,99 +1992,6 @@ function installParticleControls(){
       });
     }
 
-    // The lens stays fixed. Composition is achieved by geometry-aware
-    // dolly distance, elevation and aim, rather than changing focal length.
-    function hermite1(a,b,va,vb,t){const t2=t*t,t3=t2*t;return a*(2*t3-3*t2+1)+va*(t3-2*t2+t)+b*(-2*t3+3*t2)+vb*(t3-t2);}
-    const angleDelta=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
-    const yawOf=d=>Math.atan2(d.z,d.x),pitchOf=d=>Math.asin(THREE.MathUtils.clamp(d.y,-1,1));
-    const SHOT_ANGLES=[[.48,2.44],[.62,2.35],[.40,2.58],[.69,2.47]];
-    function shotFrame(shot,u){
-      const easedAngle=u+.055*Math.sin(u*Math.PI*2);
-      const angle=THREE.MathUtils.lerp(shot.start,shot.end,easedAngle);
-      const elevation=shot.elevation+.085*Math.sin(Math.PI*u);
-      const outward=v3(Math.sin(angle)*Math.cos(elevation),Math.sin(elevation),Math.cos(angle)*Math.cos(elevation));
-      const forward=outward.clone().negate(),right=forward.clone().cross(v3(0,1,0)).normalize(),up=right.clone().cross(forward).normalize();
-      return {outward,forward,right,up};
-    }
-    function fitShot(shot,u){
-      const f=shotFrame(shot,u),tanV=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),tanH=tanV*camera.aspect;
-      let distance=7.4;
-      for(const q of shot.corners){
-        const depth=q.dot(f.forward);
-        distance=Math.max(distance,Math.abs(q.dot(f.right))/(tanH*.73)-depth,
-          Math.abs(q.dot(f.up))/(tanV*.61)-depth);
-      }
-      return distance*1.065;
-    }
-    function shotPose(i,u){
-      u=sat(u);
-      const shot=showroomShots[i],f=shotFrame(shot,u);
-      const q=u*(shot.distances.length-1),j=Math.min(shot.distances.length-2,Math.floor(q));
-      const radius=THREE.MathUtils.lerp(shot.distances[j],shot.distances[j+1],q-j);
-      // A small, smooth dolly near the title beat; the framing reserve keeps
-      // the vehicle legible instead of clipping its front or rear.
-      const distance=Math.max(fitShot(shot,u),radius*(1.035-.035*Math.sin(Math.PI*u)));
-      const pos=shot.center.clone().addScaledVector(f.outward,distance);
-      const tanV=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),tanH=tanV*camera.aspect;
-      const horizontal=camera.aspect<.85?0:.115,vertical=.115;
-      const look=shot.center.clone().addScaledVector(f.right,-distance*tanH*horizontal)
-        .addScaledVector(f.up,-distance*tanV*vertical);
-      return {pos,dir:look.clone().sub(pos).normalize(),focus:look.distanceTo(pos)};
-    }
-    function buildCameraPath(){
-      showroomShots=loadedCars.map((car,i)=>{
-        const bounds=new THREE.Box3().setFromObject(car);
-        const center=bounds.isEmpty()?car.position.clone().add(v3(0,1.05,0)):bounds.getCenter(v3());
-        const half=bounds.isEmpty()?v3(1.65,1.05,4):bounds.getSize(v3()).multiplyScalar(.5);
-        const corners=[];
-        for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])corners.push(v3(x*half.x,y*half.y,z*half.z));
-        const angles=SHOT_ANGLES[i%SHOT_ANGLES.length];
-        const shot={center,half,corners,start:angles[0],end:angles[1],elevation:.10+(i%3)*.018,distances:[]};
-        const samples=65;
-        const raw=Array.from({length:samples},(_,j)=>fitShot(shot,j/(samples-1)));
-        shot.distances=raw.map((v,j)=>{
-          let sum=0,weight=0;
-          for(let k=-3;k<=3;k++){const w=4-Math.abs(k);sum+=raw[Math.max(0,Math.min(samples-1,j+k))]*w;weight+=w;}
-          return Math.max(v,sum/weight);
-        });
-        return shot;
-      });
-      const transfers=[],h=.001;
-      for(let i=0;i<showroomShots.length-1;i++){
-        const a=shotPose(i,1),b=shotPose(i+1,0),aPrev=shotPose(i,1-h),bNext=shotPose(i+1,h);
-        const factorA=(1-HERO_END)/(heroEnd(i)*h),factorB=(1-HERO_END)/(heroEnd(i+1)*h);
-        const yawA=yawOf(a.dir),yawB=yawA+angleDelta(yawA,yawOf(b.dir));
-        const pitchA=pitchOf(a.dir),pitchB=pitchOf(b.dir);
-        transfers.push({a,b,
-          va:a.pos.clone().sub(aPrev.pos).multiplyScalar(factorA),
-          vb:bNext.pos.clone().sub(b.pos).multiplyScalar(factorB),
-          yawA,yawB,pitchA,pitchB,
-          yawVa:angleDelta(yawOf(aPrev.dir),yawA)*factorA,
-          yawVb:angleDelta(yawOf(b.dir),yawOf(bNext.dir))*factorB,
-          pitchVa:(pitchA-pitchOf(aPrev.dir))*factorA,
-          pitchVb:(pitchOf(bNext.dir)-pitchB)*factorB});
-      }
-      poseAt=function(progress){
-        const n=carsData.length,p=sat(progress)*n,i=Math.min(n-1,Math.floor(p)),phase=p-i,end=heroEnd(i);
-        let frame;
-        if(phase<=end||i===n-1){
-          frame=shotPose(i,phase/end);
-        }else{
-          const t=sat((phase-end)/(1-end)),q=transfers[i];
-          // Continuous camera velocity and continuous view direction at both
-          // ends; no cut to the next car while still beside the previous one.
-          const yaw=hermite1(q.yawA,q.yawB,q.yawVa,q.yawVb,t);
-          const pitch=hermite1(q.pitchA,q.pitchB,q.pitchVa,q.pitchVb,t);
-          const c=Math.cos(pitch);
-          frame={pos:hermite3(q.a.pos,q.b.pos,q.va,q.vb,t),
-            dir:v3(Math.cos(yaw)*c,Math.sin(pitch),Math.sin(yaw)*c),
-            focus:THREE.MathUtils.lerp(q.a.focus,q.b.focus,t)};
-        }
-        const look=frame.pos.clone().addScaledVector(frame.dir,frame.focus);
-        return {x:frame.pos.x,y:frame.pos.y,z:frame.pos.z,lookX:look.x,lookY:look.y,lookZ:look.z};
-      };
-    }
-
     function startExperience() {
       gsap.to('#loader', {
         y: '-100%',
@@ -1851,11 +2000,75 @@ function installParticleControls(){
       });
       document.body.style.height = `${carsData.length*400}vh`;
       gsap.registerPlugin(ScrollTrigger);
-      // Prevent ScrollTrigger's own resize listener from refreshing on
-      // ordinary mobile address-bar motion, as well as our path rebuild guard.
-      ScrollTrigger.config({ignoreMobileResize:true});
-      buildCameraPath();
-      createEffect(); installParticleControls(); installPointerField();
+      const radius = Math.max(12,Math.min(19,12 / Math.max(.63,camera.aspect)));
+      const baseHeight = 2.5;
+      const keyframes = [];
+      const firstCar = loadedCars[0];
+      keyframes.push({
+        progress: 0,
+        x: firstCar.position.x + radius * 0.7,
+        y: baseHeight,
+        z: firstCar.position.z + radius * 0.7,
+        lookX: firstCar.position.x,
+        lookY: 1.5,
+        lookZ: firstCar.position.z
+      });
+      loadedCars.forEach((car, i) => {
+        const dir = i % 2 === 0 ? 1 : -1;
+        const carZ = car.position.z;
+        const carX = car.position.x;
+        const segmentStart = i / carsData.length;
+        const segmentLen = 1 / carsData.length;
+        const orbitSteps = 6;
+        for (let s = 0; s <= orbitSteps; s++) {
+          const t = s / orbitSteps;
+          const angle = t * Math.PI * 1.5 * dir;
+          const startAngle = dir > 0 ? 0.4 : Math.PI - 0.4;
+          const actualAngle = startAngle + angle;
+          if (i === 0 && s === 0) continue;
+          keyframes.push({
+            progress: segmentStart + t * segmentLen * 0.75,
+            x: carX + Math.cos(actualAngle) * radius,
+            y: baseHeight + Math.sin(t * Math.PI) * 0.6,
+            z: carZ + Math.sin(actualAngle) * radius,
+            lookX: carX,
+            lookY: 1.5,
+            lookZ: carZ
+          });
+        }
+        if (i < loadedCars.length - 1) {
+          const nextCar = loadedCars[i + 1];
+          const nextDir = (i + 1) % 2 === 0 ? 1 : -1;
+          keyframes.push({
+            progress: segmentStart + segmentLen * 0.85,
+            x: carX + nextDir * radius * 0.5,
+            y: baseHeight + 0.8,
+            z: (carZ + nextCar.position.z) / 2,
+            lookX: nextCar.position.x,
+            lookY: 1.5,
+            lookZ: nextCar.position.z
+          });
+        }
+      });
+      keyframes.sort((a, b) => a.progress - b.progress);
+
+      // Centripetal Catmull–Rom through the original camera positions; same orbit timing,
+      // but continuously varying tangents rather than repeated stop/start easing.
+      const cameraCurve = new THREE.CatmullRomCurve3(
+        keyframes.map(k=>v3(k.x,k.y,k.z)),false,'centripetal'
+      );
+      poseAt = function(progress) {
+        progress=sat(progress); let i=0;
+        while(i<keyframes.length-2 && keyframes[i+1].progress<progress)i++;
+        const a=keyframes[i],b=keyframes[i+1],span=b.progress-a.progress;
+        const t=span>0?sat((progress-a.progress)/span):0;
+        const pos=cameraCurve.getPoint((i+t)/(keyframes.length-1));
+        const l=ease(t);
+        return {x:pos.x,y:pos.y,z:pos.z,lookX:THREE.MathUtils.lerp(a.lookX,b.lookX,l),
+          lookY:THREE.MathUtils.lerp(a.lookY,b.lookY,l),
+          lookZ:THREE.MathUtils.lerp(a.lookZ,b.lookZ,l)};
+      };
+      createEffect(); installParticleControls(); installPointerField(); installHandGestures();
       let prior=performance.now();
       const initial=poseAt(0);camera.position.set(initial.x,initial.y,initial.z);
       currentLookTarget.set(initial.lookX,initial.lookY,initial.lookZ);camera.lookAt(currentLookTarget);
@@ -1863,6 +2076,7 @@ function installParticleControls(){
         trigger: document.body,
         start: 'top top',
         end: 'bottom bottom',
+        scrub: 2,
         onUpdate: self => {
           scrollProgress = self.progress;
         }
@@ -1882,7 +2096,7 @@ function installParticleControls(){
         renderShowroom();
       });
       window.showroom = {get progress(){return displayedProgress;},get scrollVelocity(){return travel.velocity;},get particleSpline(){return particleSpline;},
-        get particleObject(){return effect.points;},get loadedCars(){return loadedCars;},
+        get particleObject(){return effect.points;},get handLoaded(){return !!handRig;},loadHand:loadHandFile,triggerHand,get loadedCars(){return loadedCars;},
         get paintColors(){return paintColors.map(c=>c?.clone().convertLinearToSRGB().getHexString());},
         seek(p){window.scrollTo(0,sat(p)*(document.documentElement.scrollHeight-innerHeight));}};
     }
@@ -1891,10 +2105,10 @@ function installParticleControls(){
     function updateUI(progress) {
       const idx = Math.min(carsData.length - 1, Math.floor(progress * carsData.length));
       const d = carsData[idx];
-      if(currentTextIndex!==idx){currentTextIndex=idx;
+      currentTextIndex = idx;
       document.getElementById('car-desc').innerText = d.desc;
-      document.getElementById('car-index').innerText = `${String(idx+1).padStart(2,"0")} / ${String(carsData.length).padStart(2,"0")}`;
-      document.getElementById('info-container').classList.add('active');}
+      document.getElementById('car-index').innerText = `0${idx+1} / 08`;
+      document.getElementById('info-container').classList.add('active');
       document.getElementById('page-progress').style.height = `${progress*100}%`;
     }
     init();
