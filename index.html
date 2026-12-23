@@ -139,7 +139,8 @@
     <div class="loader-bar-bg">
       <div class="loader-bar-fill" id="loader-fill"></div>
     </div>
-    <div class="font-mono text-xs mt-4 opacity-50">CALIBRATING MODEL SCALE...</div>
+    <div id="loader-status" class="font-mono text-xs mt-4 opacity-50" role="status">CALIBRATING MODEL SCALE...</div>
+    <button id="loader-retry" hidden style="margin-top:20px;padding:10px 18px;background:#eee;color:#111;border:0;cursor:pointer">Retry graphics</button>
   </div>
 
   <div id="webgl-container"></div>
@@ -156,6 +157,7 @@
     </div>
   </div>
 
+  <script>if(new URLSearchParams(location.search).has('debug')||new URLSearchParams(location.search).has('profile')){window.__showroomEarlyErrors=[];window.addEventListener('error',e=>{if(window.__showroomEarlyErrors.length<100)window.__showroomEarlyErrors.push({t:performance.now(),type:'early_error',message:e.message||e.target?.src||'resource error'});},true);}</script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
   <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
@@ -164,6 +166,31 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/ScrollTrigger.min.js"></script>
 
   <script>
+const PROFILE = (()=>{
+ const params=new URLSearchParams(location.search),enabled=params.has('debug')||params.has('profile');
+ const maxFrames=24000,maxEvents=4000,frames=[],events=[...(window.__showroomEarlyErrors||[])],pending=[];
+ let gl,ext,active=null,frame=null,overlay,run=null,nextId=0,dropped=0,disjoint=0,ready=false,lastOverlay=0,forced=null,refresh=60;
+ const time=()=>performance.now();
+ const event=(type,data={})=>{if(enabled&&events.length<maxEvents)events.push({t:time(),type,...data});};
+ if(enabled){window.addEventListener('error',e=>event('error',{message:e.message||e.target?.src||'resource error'}),true);window.addEventListener('unhandledrejection',e=>event('rejection',{message:String(e.reason)}));document.addEventListener('visibilitychange',()=>event('visibility',{hidden:document.hidden}));window.addEventListener('resize',()=>event('resize',{width:innerWidth,height:innerHeight}));}
+ function gpuStart(name,row){if(!ext||active||pending.length>=160||!row)return;try{const query=gl.createQuery();if(!query)return;gl.beginQuery(ext.TIME_ELAPSED_EXT,query);active={name,row,query};}catch(e){event('gpu_query_error',{message:String(e)});ext=null;}}
+ function gpuEnd(){if(!active)return;const part=active;active=null;try{gl.endQuery(ext.TIME_ELAPSED_EXT);pending.push(part);}catch(e){gl.deleteQuery(part.query);event('gpu_query_error',{message:String(e)});ext=null;}}
+ function poll(){if(!ext)return;try{if(gl.getParameter(ext.GPU_DISJOINT_EXT)){disjoint++;for(const p of pending){gl.deleteQuery(p.query);p.row.gpuDisjoint=true;}pending.length=0;return;}while(pending.length){const p=pending[0];if(!gl.getQueryParameter(p.query,gl.QUERY_RESULT_AVAILABLE))break;pending.shift();const ms=gl.getQueryParameter(p.query,gl.QUERY_RESULT)/1e6;gl.deleteQuery(p.query);p.row.gpu[p.name]=(p.row.gpu[p.name]||0)+ms;}}catch(e){event('gpu_poll_error',{message:String(e)});ext=null;}}
+ function pass(name,fn){if(!enabled||!frame)return fn();const parent=active?.name;if(parent)gpuEnd();const t=time();gpuStart(name,frame);try{return fn();}finally{gpuEnd();frame.cpu[name]=(frame.cpu[name]||0)+time()-t;if(parent)gpuStart(parent,frame);}}
+ function stage(name,fn,detail={}){if(!enabled)return fn();const t=time();try{return fn();}finally{event(name,{...detail,ms:time()-t});}}
+ function attach(r){if(!enabled)return;gl=r.getContext();ext=r.capabilities.isWebGL2?gl.getExtension('EXT_disjoint_timer_query_webgl2'):null;r.info.autoReset=false;const original=r.shadowMap.render;r.shadowMap.render=function(...args){return this.enabled&&(this.autoUpdate||this.needsUpdate)?pass('shadow',()=>original.apply(this,args)):original.apply(this,args);};event('renderer_created',{gpuTimer:!!ext,webgl2:r.capabilities.isWebGL2});r.domElement.addEventListener('webglcontextlost',()=>{event('context_lost');active=null;pending.length=0;ext=null;});r.domElement.addEventListener('webglcontextrestored',()=>{gl=r.getContext();ext=r.capabilities.isWebGL2?gl.getExtension('EXT_disjoint_timer_query_webgl2'):null;event('context_restored');});}
+ function begin(rawDt){if(!enabled)return;poll();renderer.info.reset();frame={id:nextId++,t:time(),interval:rawDt*1000,cpu:{},gpu:{},hidden:document.hidden,run:run?.label||null};}
+ function end(){if(!enabled||!frame)return;const info=renderer.info;Object.assign(frame,{cpuTotal:time()-frame.t,progress:displayedProgress,velocity:travel.velocity,car:Math.min(carsData.length-1,Math.floor(displayedProgress*carsData.length)),tier:performanceTier,particles:activeParticleCount(),draws:info.render.calls,triangles:info.render.triangles,points:info.render.points,programs:info.programs?.length??null,textures:info.memory.textures,geometries:info.memory.geometries,hand:!!handRig});if(frames.length<maxFrames)frames.push(frame);else dropped++;if(!ready){ready=true;event('first_render_submitted');}frame=null;if(overlay&&time()-lastOverlay>500){lastOverlay=time();const a=frames.slice(-120);const s=stats(a.map(f=>f.interval));overlay.querySelector('pre').textContent=`${s.n?Math.round(1000/s.median):'—'} fps median | p95 ${s.p95?.toFixed(1)??'—'} ms\n${activeParticleCount().toLocaleString()} particles | tier ${performanceTier}\n${info.render.calls} draws | ${info.programs?.length??'—'} programs\nGPU timers: ${ext?'on':'unavailable'} | ${frames.length} frames\n${run?run.label:'Ready to capture'}`;}}
+ const stats=values=>{const a=values.filter(v=>Number.isFinite(v)&&v>=0).sort((a,b)=>a-b);const q=p=>a.length?a[Math.max(0,Math.ceil(a.length*p)-1)]:null;return {n:a.length,median:q(.5),p95:q(.95),p99:q(.99),max:q(1),mean:a.length?a.reduce((s,v)=>s+v,0)/a.length:null};};
+ function memory(){const arrays=new Set(),texs=new Set(),geos=new Set();let buffers=0,textureBytes=0,unknownTextures=0;const attr=a=>{const arr=a?.array||a?.data?.array;if(arr&&!arrays.has(arr)){arrays.add(arr);buffers+=arr.byteLength;}};const texture=t=>{if(!t?.isTexture||texs.has(t))return;texs.add(t);const im=t.image;if(im?.data?.byteLength){textureBytes+=im.data.byteLength;return;}if(im?.width&&im?.height&&!t.isCompressedTexture){const b=t.type===THREE.FloatType?16:t.type===THREE.HalfFloatType?8:4;textureBytes+=Math.ceil(im.width*im.height*b*(t.generateMipmaps?4/3:1));}else unknownTextures++;};const target=t=>{if(t){texture(t.texture);texture(t.depthTexture);}};const visit=o=>{if(o.geometry&&!geos.has(o.geometry)){geos.add(o.geometry);Object.values(o.geometry.attributes||{}).forEach(attr);attr(o.geometry.index);}for(const m of Array.isArray(o.material)?o.material:[o.material])if(m){Object.values(m).forEach(texture);Object.values(m.uniforms||{}).forEach(u=>texture(u.value));}};scene.traverse(visit);texture(scene.environment);effect?.liquid?.surfaceScene.traverse(visit);effect?.liquid?.screen.traverse(visit);for(const t of [effect?.liquid?.opaque,effect?.liquid?.front,effect?.liquid?.normals,effect?.sim?.a,effect?.sim?.b,keyLight?.shadow?.map])target(t);return {estimatedBufferBytes:buffers,estimatedTextureBytes:textureBytes,unknownTextures,scope:'reachable scene resources; approximate, not exact GPU residency; excludes driver and renderbuffer overhead'};}
+ function report(){poll();const rows=frames.filter(f=>!f.hidden),passes={};for(const key of new Set(rows.flatMap(f=>[...Object.keys(f.cpu),...Object.keys(f.gpu)])))passes[key]={cpu:stats(rows.map(f=>f.cpu[key])),gpu:stats(rows.filter(f=>!f.gpuDisjoint).map(f=>f.gpu[key]))};const groups={};for(const f of rows){const k=f.run||'manual';(groups[k]??=[]).push(f);}let gpuName=null;try{const d=gl?.getExtension('WEBGL_debug_renderer_info');if(d)gpuName=gl.getParameter(d.UNMASKED_RENDERER_WEBGL);}catch{}return {schema:1,timingNotes:{frameInterval:'GSAP ticker wall-clock interval; foreground only in summary',cpu:'opaque CPU includes shadow CPU; effect update CPU includes simulation CPU',gpu:'opaque GPU excludes shadow via split non-overlapping queries; samples can arrive after frame, pending count identifies incomplete export',assets:'first render submitted is not a GPU completion fence; resource timing may be restricted by CORS'},baselineSHA256:'c0d3a3cea10fc66b20bbab2dc6b72a3ae8805d57df6202e395175045ca68fc86',revision:'phase1-preflight',meta:{ua:navigator.userAgent,gpu:gpuName,viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,renderDpr:typeof renderer!=='undefined'?renderer?.getPixelRatio():null,refreshTarget:refresh,gpuTimers:!!ext,forcedTier:forced,preset:typeof EFFECT!=='undefined'?{...EFFECT}:null},summary:{frameInterval:stats(rows.map(f=>f.interval)),cpuFrame:stats(rows.map(f=>f.cpuTotal)),missedFrameRate:rows.length?rows.filter(f=>f.interval>1000/refresh*1.5).length/rows.length:null,passes,groups:Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,{interval:stats(v.map(f=>f.interval)),cpu:stats(v.map(f=>f.cpuTotal))}])),dropped,disjoint,pendingGpuQueries:pending.length},memory:ready?memory():null,models:typeof modelDiagnostics!=='undefined'?modelDiagnostics:[],events,resources:performance.getEntriesByType('resource').map(r=>({url:r.name,start:r.startTime,duration:r.duration,transfer:r.transferSize,encoded:r.encodedBodySize,decoded:r.decodedBodySize,responseEnd:r.responseEnd})),frames};}
+ function download(){const blob=new Blob([JSON.stringify(report())],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='showroom-profile-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ function sweep(seconds=24){if(run||!ready)return false;const start=time(),max=document.documentElement.scrollHeight-innerHeight;window.scrollTo(0,0);run={label:'settle-start',start,cancel:false};event('sweep_start',{seconds});const tick=()=>{if(!run)return;const elapsed=(time()-start)/1000;let p;if(elapsed<3){run.label='settle-start';p=0;}else if(elapsed<3+seconds){run.label='forward';p=(elapsed-3)/seconds;}else if(elapsed<6+seconds){run.label='end-hold';p=1;}else if(elapsed<6+2*seconds){run.label='reverse';p=1-(elapsed-6-seconds)/seconds;}else if(elapsed<9+2*seconds){run.label='start-hold';p=0;}else{event('sweep_end');run=null;return;}window.scrollTo(0,Math.round(max*p));requestAnimationFrame(tick);};requestAnimationFrame(tick);return true;}
+ function install(){if(!enabled||overlay)return;overlay=document.createElement('div');overlay.style.cssText='position:fixed;bottom:12px;left:12px;z-index:99;background:#111e;color:#fff;padding:10px;font:11px monospace;border:1px solid #777;max-width:270px;';overlay.innerHTML='<pre style="margin:0 0 8px;white-space:pre-wrap">Waiting for first render</pre><button>Run sweep</button> <button>Export JSON</button> <button>Clear</button><br><label>Tier <select><option value="auto">Auto</option><option value="0">0 (252k)</option><option>1</option><option>2</option><option>3</option></select></label> <label>Hz <input type="number" min="30" max="240" value="60" style="width:48px;color:#111"></label>';const [start,save,clear]=overlay.querySelectorAll('button');start.onclick=()=>run?(event('sweep_cancel'),run=null):sweep();save.onclick=download;clear.onclick=()=>{frames.length=events.length=0;dropped=0;event('capture_cleared');};overlay.querySelector('select').onchange=e=>{forced=e.target.value==='auto'?null:Number(e.target.value);event('tier_override',{forced});};overlay.querySelector('input').onchange=e=>refresh=Math.max(30,Math.min(240,Number(e.target.value)||60));document.body.append(overlay);window.showroomProfile={report,download,sweep,stop(){run=null;},get ready(){return ready;},setTier(t){forced=t===null?null:Math.max(0,Math.min(3,t|0));},setRefresh(hz){refresh=Math.max(30,Math.min(240,hz));}};}
+ function cpu(name,fn){if(!enabled||!frame)return fn();const t=time();try{return fn();}finally{frame.cpu[name]=(frame.cpu[name]||0)+time()-t;}}
+ return {enabled,event,stage,pass,cpu,attach,begin,end,install,get forced(){return forced;}};
+})();
+
     const config = {
       spacing: 60,
       targetSize: 8
@@ -713,17 +740,30 @@ function emptyCollisionAtlas(){
   tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.generateMipmaps=false;tex.needsUpdate=true;
   return {texture:tex,bounds:particleDataTexture(new Float32Array(carsData.length*4),carsData.length,1),valid:0};
 }
-function queueCollisionCapture(colliders){
-  let index=0;
-  const job=()=>{
-    if(index>=loadedCars.length)return;
-    if(Math.abs(travel.velocity)>.8){setTimeout(job,350);return;}
-    try{buildCarCollisionAtlas(index++,colliders);}
-    catch(e){console.warn('Deferred car collision capture failed',e);}
-    const checkbox=document.getElementById('p-car-collision');if(checkbox)checkbox.disabled=false;
-    if(index<loadedCars.length)setTimeout(job,250);
-  };
-  setTimeout(job,1000);
+// All synchronous readbacks and distance-field builds happen behind the loader.
+function loaderStatus(message,fraction){
+  const status=document.getElementById('loader-status');
+  if(status)status.textContent=message;
+  if(Number.isFinite(fraction))document.getElementById('loader-fill').style.width=(100*fraction)+'%';
+}
+function nextPaint(){return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));}
+function assertGraphics(){if(renderer.getContext().isContextLost())throw new Error('Graphics context was lost during preparation.');}
+function showStartupFailure(error){
+  PROFILE.event('startup_failed',{message:String(error)});
+  console.error('Showroom startup failed',error);
+  loaderStatus('GRAPHICS UNAVAILABLE. CLOSE OTHER 3D TABS IF NEEDED, THEN RETRY.');
+  const button=document.getElementById('loader-retry');
+  button.hidden=false;button.onclick=()=>location.reload();
+}
+async function prepareCollisionAtlas(colliders){
+  for(let car=0;car<loadedCars.length;car++){
+    loaderStatus('PREPARING COLLISION '+(car+1)+' / '+loadedCars.length,.72+.13*car/loadedCars.length);
+    await nextPaint();assertGraphics();
+    try{PROFILE.stage('collision_prepare',()=>buildCarCollisionAtlas(car,colliders),{car,name:carsData[car].name});}
+    catch(e){PROFILE.event('collision_failed',{car,message:String(e)});console.warn('Collision unavailable for '+carsData[car].name,e);}
+    assertGraphics();
+  }
+  PROFILE.event('collision_ready',{valid:colliders.valid,total:loadedCars.length});
 }
 
 const COLLISION_GLSL=`
@@ -1260,7 +1300,7 @@ function stepReferenceSimulation(dt){
   const previous=renderer.getRenderTarget();
   try{
     renderer.setRenderTarget(sim.b);
-    renderer.render(sim.scene,sim.camera);
+    PROFILE.pass('simulation',()=>renderer.render(sim.scene,sim.camera));
   }finally{renderer.setRenderTarget(previous);}
   [sim.a,sim.b]=[sim.b,sim.a];
   sim.hasFrame=true;
@@ -1481,6 +1521,7 @@ function updatePerformance(rawDt){
     else fastSeconds=0;
     performanceCheck=0;
   }
+  if(PROFILE.forced!==null)performanceTier=PROFILE.forced;
   const active=activeParticleCount();
   if(effect.g.drawRange.count!==active){
     effect.g.setDrawRange(0,active);
@@ -1491,7 +1532,7 @@ function renderShowroom(){
   renderFrame++;
   renderer.shadowMap.needsUpdate=renderFrame%(performanceTier>=2?3:performanceTier===1?2:1)===0||!keyLight.shadow.map;
   const l=effect&&effect.liquid;
-  if(!l||!EFFECT.liquidSurface){renderer.render(scene,camera);return;}
+  if(!l||!EFFECT.liquidSurface){PROFILE.pass('particle_fallback',()=>renderer.render(scene,camera));return;}
   const size=renderer.getDrawingBufferSize(new THREE.Vector2());
   const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y));
   const scale=Math.min(coarseInput?.65:.76,liquidScales[performanceTier]);
@@ -1509,12 +1550,12 @@ function renderShowroom(){
     // Render visible car materials once. The cheap offscreen particle material
     // still participates in customDepthMaterial shadows, but skips all color work.
     effect.points.material=effect.opaqueSkip;renderer.autoClear=true;
-    renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);effect.points.material=mainMat;
+    PROFILE.pass('opaque',()=>{renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);});effect.points.material=mainMat;
     renderer.shadowMap.enabled=false;renderer.setClearColor(0x000000,0);
     l.common.uPxScale.value=effect.shared.uPxScale.value*(l.h/l.H)*EFFECT.liquidSplat;
     l.common.uLiquidRadiusScale.value=EFFECT.liquidSplat;
-    l.points.material=l.depthMat;renderer.setRenderTarget(l.front);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);
-    l.points.material=l.normalMat;renderer.setRenderTarget(l.normals);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);
+    l.points.material=l.depthMat;PROFILE.pass('front_depth',()=>{renderer.setRenderTarget(l.front);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);});
+    l.points.material=l.normalMat;PROFILE.pass('normal_density',()=>{renderer.setRenderTarget(l.normals);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);});
     const u=l.resolve;
     u.uBase.value.copy(effect.lit.uBase.value);u.uAutoColor.value=effect.lit.uAutoColor.value;
     u.uWristBase.value.copy(effect.lit.uWristBase.value);u.uWristAutoColor.value=effect.lit.uWristAutoColor.value;
@@ -1531,7 +1572,7 @@ function renderShowroom(){
     u.uGloss.value=EFFECT.liquidGloss;u.uVignette.value=EFFECT.studioVignette;
     if(keyLight.shadow.map){u.uShadowMap.value=keyLight.shadow.map.texture;u.uShadowReady.value=shadows?1:0;}
     u.uShadowStrength.value=EFFECT.shadowStrength;
-    renderer.setRenderTarget(prev);renderer.render(l.screen,l.screenCam);
+    PROFILE.pass('resolve',()=>{renderer.setRenderTarget(prev);renderer.render(l.screen,l.screenCam);});
   }catch(error){
     console.warn("Liquid rendering failed; restoring particle rendering",error);EFFECT.liquidSurface=false;
     effect.points.material=mainMat;mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.shadowMap.enabled=shadows;renderer.render(scene,camera);
@@ -1837,10 +1878,10 @@ function installHandControls($){
   $('hand-flip').onchange=e=>{handFlip=e.target.checked;if(handRig)orientHand(handRig);};
   $('hand-size').oninput=e=>handSize=+e.target.value;
   // Load the optimized remote hand automatically, even when the HTML is opened locally.
-  const token=++handRequest,{l,draco}=makeHandLoader();
+  const token=++handRequest,{l,draco}=makeHandLoader(),handStart=performance.now();PROFILE.event('hand_request');
   picker.textContent='LOADING HAND…';
-  l.load('https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/hand_animation.glb',g=>{draco.dispose();acceptHand(g,token);if(!handRig)picker.textContent='LOAD HAND GLB';},undefined,e=>{
-    draco.dispose();if(token===handRequest&&!handRig){picker.textContent='LOAD HAND GLB';handStatus('Remote hand failed; select a local GLB.');console.warn('Hand GLB unavailable',e);}
+  l.load('https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/hand_animation.glb',g=>{draco.dispose();PROFILE.event('hand_decoded',{elapsed:performance.now()-handStart});PROFILE.stage('hand_rig',()=>acceptHand(g,token));if(!handRig)picker.textContent='LOAD HAND GLB';},undefined,e=>{
+    draco.dispose();PROFILE.event('hand_failed',{elapsed:performance.now()-handStart});if(token===handRequest&&!handRig){picker.textContent='LOAD HAND GLB';handStatus('Remote hand failed; select a local GLB.');console.warn('Hand GLB unavailable',e);}
   });
 }
 
@@ -1906,7 +1947,7 @@ function createEffect(){
   effect.sim=createReferenceSimulation(sphere,seeds,shared);
   effect.liquid=makeLiquidPipeline(g,shared);
   rebuildParticleSpline();
-  queueCollisionCapture(colliders);
+  // Collision capture is explicitly awaited by preflight before interaction.
 }
 function setLightUniforms(){
   const u=effect.lit;
@@ -2088,15 +2129,18 @@ function installParticleControls(){
     let currentLookTarget = new THREE.Vector3(0, 1.5, 0);
     let scrollProgress = 0;
 
+    let experienceReady=false,recoveryTimeout=0;
     function init() {
       scene = new THREE.Scene();
       scene.background = new THREE.Color(0xe8e9eb);
       scene.fog = new THREE.FogExp2(0xe8e9eb, 0.006);
       camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1000);
       camera.position.set(12 * 0.7, 2.5, 12 * 0.7);
-      renderer = new THREE.WebGLRenderer({
-        antialias:false,powerPreference:'high-performance',alpha:false
-      });
+      try{
+        renderer = new THREE.WebGLRenderer({
+          antialias:false,powerPreference:'high-performance',alpha:false
+        });
+      }catch(error){showStartupFailure(error);return;}
       renderer.setSize(innerWidth, innerHeight);
       renderer.setPixelRatio(Math.min(devicePixelRatio, coarseInput?1:1.35));
       renderer.outputEncoding = THREE.sRGBEncoding;
@@ -2105,19 +2149,27 @@ function installParticleControls(){
       renderer.shadowMap.enabled = true;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       document.getElementById('webgl-container').appendChild(renderer.domElement);
-      renderer.domElement.addEventListener('webglcontextlost',e=>{
+      PROFILE.attach(renderer);
+       renderer.domElement.addEventListener('webglcontextlost',e=>{
         e.preventDefault();console.warn('Showroom GPU context lost; waiting for recovery.');
         let notice=document.getElementById('gpu-recovery');
         if(!notice){notice=document.createElement('div');notice.id='gpu-recovery';notice.style.cssText='position:fixed;left:15px;top:15px;z-index:45;background:#222;color:#fff;padding:8px;font:11px monospace';document.body.append(notice);}
         notice.textContent='Recovering graphics context…';
+        clearTimeout(recoveryTimeout);
+        recoveryTimeout=setTimeout(()=>{
+          if(!renderer.getContext().isContextLost())return;
+          notice.textContent='Graphics recovery stalled. ';
+          const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=()=>location.reload();notice.append(retry);
+        },8000);
       });
       renderer.domElement.addEventListener('webglcontextrestored',()=>{
+        clearTimeout(recoveryTimeout);
         performanceTier=3;frameAverage=25;fastSeconds=0;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
         if(effect?.sim){const sim=effect.sim;sim.hasFrame=false;sim.accumulator=0;sim.previousProgress=displayedProgress;sim.previousIdle.copy(effect.shared.uIdleOffset.value);effect.shared.uSimState.value=sim.init;effect.shared.uSimStatePrev.value=sim.init;effect.shared.uSimBlend.value=1;}
         document.getElementById('gpu-recovery')?.remove();
       });
       // Dynamic-range studio environment is local; no remote HDR is required.
-      try{scene.environment=buildStudioEnvironment().texture;}
+      try{scene.environment=PROFILE.stage('studio_environment',()=>buildStudioEnvironment().texture);}
       catch(error){console.warn('Studio HDR generation failed',error);}
       ambientLight = new THREE.AmbientLight(0xe8efff, 0.18); scene.add(ambientLight);
       const key = new THREE.DirectionalLight(EFFECT.studioKeyColor, EFFECT.studioKey);
@@ -2286,18 +2338,19 @@ function installParticleControls(){
       const draco = new THREE.DRACOLoader();
       draco.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/');
       loader.setDRACOLoader(draco);
-      let count = 0; const failed = [],settled=new Set();
+      let count = 0; const failed = [],settled=new Set(),assetStart=[],assetProgress=[];
       function finish(i, model) {
         if(settled.has(i))return;
         settled.add(i);
+        PROFILE.event('car_settle',{car:i,name:carsData[i].name,success:!!model,elapsed:performance.now()-assetStart[i]});
         const group = new THREE.Group();
         group.position.z = -i * config.spacing;
         if(model) {
           try{
             sanitizeCarGeometry(model);
             normalizeModel(model);
-            try{paintColors[i]=extractCarPaint(model,carsData[i].fallbackPaint);}catch(err){console.warn("Paint sampling failed for "+carsData[i].name,err);paintColors[i]=new THREE.Color(carsData[i].fallbackPaint).convertSRGBToLinear();}
-            group.add(batchStaticCar(model,i));
+            try{paintColors[i]=PROFILE.stage('paint_sample',()=>extractCarPaint(model,carsData[i].fallbackPaint),{car:i});}catch(err){console.warn("Paint sampling failed for "+carsData[i].name,err);paintColors[i]=new THREE.Color(carsData[i].fallbackPaint).convertSRGBToLinear();}
+            group.add(PROFILE.stage('car_batch',()=>batchStaticCar(model,i),{car:i,name:carsData[i].name}));
           }catch(err){
             // Never let optional optimization prevent this car settling.
             console.warn('Model optimization skipped for '+carsData[i].name,err);
@@ -2307,28 +2360,74 @@ function installParticleControls(){
         }
         else failed.push(carsData[i].name);
         scene.add(group); loadedCars[i]=group; count++;
-        document.getElementById('loader-fill').style.width=(count/carsData.length*100)+'%';
+        loaderStatus('LOADING MODEL '+count+' / '+carsData.length,.72*count/carsData.length);
         if(count===carsData.length) {
           if(failed.length) { const notice=document.createElement('div');notice.id='asset-notice';notice.textContent='Unavailable models: '+failed.join(', ');document.body.append(notice); }
-          startExperience();
+          draco.dispose();
+          startExperience().catch(showStartupFailure);
         }
       }
       carsData.forEach((data,i)=>{
+        assetStart[i]=performance.now();PROFILE.event('car_request',{car:i,name:data.name,url:data.url});
         loader.load(data.url,gltf=>{
+          PROFILE.event('car_decoded',{car:i,elapsed:performance.now()-assetStart[i]});
           const model=gltf.scene;
           model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;for(const m of (Array.isArray(o.material)?o.material:[o.material]))if(m)studioMaterials.add(m);}});
           finish(i,model);
-        },undefined,error=>{console.error('Could not load '+data.name,error);finish(i,null);});
+        },xhr=>{if(PROFILE.enabled&&xhr.loaded!==assetProgress[i]&&xhr.total&&xhr.loaded>=xhr.total){assetProgress[i]=xhr.loaded;PROFILE.event('car_download_complete',{car:i,bytes:xhr.loaded,elapsed:performance.now()-assetStart[i]});}},error=>{console.error('Could not load '+data.name,error);finish(i,null);});
       });
     }
 
-    function startExperience() {
-      gsap.to('#loader', {
-        y: '-100%',
-        duration: 1.2,
-        ease: 'power4.inOut'
-      });
-      document.body.style.height = `${carsData.length*400}vh`;
+    // Render the exact normal passes, rather than relying on renderer.compile(),
+    // which cannot initialize all transmission, custom-depth and texture paths.
+    function setExhibitPose(p){
+      const pos=poseAt(p);
+      camera.position.set(pos.x,pos.y,pos.z);
+      currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
+      const carPhase=p*carsData.length,active=Math.min(carsData.length-1,Math.floor(carPhase));
+      const phase=carPhase-active,nextVisible=phase>.70&&active<carsData.length-1;
+      for(let k=0;k<loadedCars.length;k++)loadedCars[k].visible=k===active||(nextVisible&&k===active+1);
+      updateStudioLighting(currentLookTarget.x,currentLookTarget.z);
+    }
+    async function preflightShowroom(){
+      await prepareCollisionAtlas(effect.colliders);
+      const passes=[];
+      for(let car=0;car<loadedCars.length;car++){
+        // Opposing orbit views plus the real dual-car dolly render.
+        for(const phase of [.18,.57,.78])passes.push({car,p:(car+phase)/loadedCars.length});
+      }
+      for(let i=0;i<passes.length;i++){
+        const {car,p}=passes[i];
+        loaderStatus('PREPARING STUDIO '+(car+1)+' / '+loadedCars.length,.85+.14*i/passes.length);
+        await nextPaint();assertGraphics();
+        const before=renderer.info.programs.length;
+        PROFILE.stage('warm_render',()=>{
+          setExhibitPose(p);
+          updateEffect(p,0);
+          renderShowroom();
+        },{car,progress:p,programsBefore:before});
+        PROFILE.event('warm_programs',{car,progress:p,before,after:renderer.info.programs.length});
+      }
+      // Warm the reference advection pass without advancing the visible timeline.
+      const sim=effect.sim;
+      if(sim&&EFFECT.referenceFlow){
+        const target=renderer.getRenderTarget();
+        try{renderer.setRenderTarget(sim.b);PROFILE.stage('warm_simulation',()=>renderer.render(sim.scene,sim.camera));}
+        finally{renderer.setRenderTarget(target);}
+      }
+      // Initialize the optional ordinary point rendering shader as well.
+      setExhibitPose(0);faceFrame.ready=false;updateEffect(0,0);
+      PROFILE.stage('warm_fallback',()=>renderer.render(scene,camera));
+      PROFILE.stage('warm_final',()=>renderShowroom());
+      // This is intentionally a one-time startup fence, never in the animation loop.
+      PROFILE.stage('warm_gpu_fence',()=>renderer.getContext().finish());
+      assertGraphics();
+      PROFILE.event('preflight_ready',{programs:renderer.info.programs.length,collisionFields:effect.colliders.valid});
+      loaderStatus('STUDIO READY',1);
+      await nextPaint();
+    }
+    async function startExperience() {
+      PROFILE.event('experience_start');
       gsap.registerPlugin(ScrollTrigger);
       const radius = Math.max(12,Math.min(19,12 / Math.max(.63,camera.aspect)));
       const baseHeight = 2.5;
@@ -2398,7 +2497,14 @@ function installParticleControls(){
           lookY:THREE.MathUtils.lerp(a.lookY,b.lookY,l),
           lookZ:THREE.MathUtils.lerp(a.lookZ,b.lookZ,l)};
       };
-      createEffect(); installParticleControls(); installPointerField(); installHandGestures();
+      PROFILE.stage('effect_create',createEffect); installParticleControls(); installPointerField(); installHandGestures(); PROFILE.install();
+      await preflightShowroom();
+      experienceReady=true;
+      document.getElementById('p-car-collision').disabled=!effect.colliders.valid;
+      document.body.style.height = `${carsData.length*400}vh`;
+      gsap.to('#loader',{y:'-100%',duration:1.2,ease:'power4.inOut',onComplete:()=>{
+        document.getElementById('loader').hidden=true;PROFILE.event('loader_revealed');
+      }});
       let prior=performance.now();
       const initial=poseAt(0);camera.position.set(initial.x,initial.y,initial.z);
       currentLookTarget.set(initial.lookX,initial.lookY,initial.lookZ);camera.lookAt(currentLookTarget);
@@ -2411,27 +2517,20 @@ function installParticleControls(){
           scrollProgress = self.progress;
         }
       });
+      const submitted=new Set();
       gsap.ticker.add(() => {
         const now=performance.now(),rawDt=(now-prior)/1000,dt=Math.min(.12,rawDt);prior=now;
         if(renderer.getContext().isContextLost())return;
+        PROFILE.begin(rawDt);
         updatePerformance(rawDt);
         // All scene elements follow the same distance-based inertial timeline.
         displayedProgress=updateScrollTravel(scrollProgress,dt);
-        const pos=poseAt(displayedProgress);
-        camera.position.set(pos.x,pos.y,pos.z);
-        currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
-        // Follow the active exhibit with the original four-light studio rig.
-        const carPhase=displayedProgress*carsData.length,active=Math.min(carsData.length-1,Math.floor(carPhase));
-        const phase=carPhase-active;
-        // Only the current exhibit is rendered; include next only during the dolly.
-        // This avoids uploading the million-triangle Mustang at the beginning of Blue FD.
-        const nextVisible=phase>.70&&active<carsData.length-1;
-        for(let k=0;k<loadedCars.length;k++)loadedCars[k].visible=k===active||(nextVisible&&k===active+1);
-        const z=currentLookTarget.z,x=currentLookTarget.x;
-        updateStudioLighting(x,z);
-        updateEffect(displayedProgress,dt);
+        setExhibitPose(displayedProgress);
+        PROFILE.cpu('effect_update',()=>updateEffect(displayedProgress,dt));
         updateUI(displayedProgress);
         renderShowroom();
+        if(PROFILE.enabled){for(let k=0;k<loadedCars.length;k++)if(loadedCars[k].visible&&!submitted.has(k)){submitted.add(k);PROFILE.event('car_first_render_submitted',{car:k,name:carsData[k].name});}}
+        PROFILE.end();
       });
       window.showroom = {get progress(){return displayedProgress;},get scrollVelocity(){return travel.velocity;},get particleSpline(){return particleSpline;},
         get particleObject(){return effect.points;},get handLoaded(){return !!handRig;},get activeParticles(){return activeParticleCount();},get handOpen(){return handRig?.open||0;},get idlePosition(){return idleTrack.offset.clone();},loadHand:loadHandFile,triggerHand,get loadedCars(){return loadedCars;},
@@ -2450,6 +2549,7 @@ function installParticleControls(){
       document.getElementById('info-container').classList.add('active');}
       document.getElementById('page-progress').style.height = `${progress*100}%`;
     }
+    PROFILE.install();
     init();
   </script>
 </body>
