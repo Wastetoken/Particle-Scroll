@@ -87,11 +87,11 @@
 
     .car-info {
       position: absolute;
-      bottom: 10vh;
+      top: 5vh;
       left: 5vw;
       opacity: 0;
-      transform: translateY(20px);
-      transition: all .6s cubic-bezier(.16, 1, .3, 1);
+      transform: translateY(-10px);
+      transition: none;
     }
 
     .car-info.active {
@@ -127,7 +127,7 @@
     #p-panel label.studio-light input[type=range]{flex:0 0 62px}
     #p-panel select{background:#333;color:#fff;font:11px monospace;border:none}
     #asset-notice{position:fixed;top:15px;left:15px;max-width:60%;padding:8px;background:#fff9;color:#222;font:11px monospace;z-index:30}
-    @media(max-width:700px){#particle-controls{right:12px;top:12px;width:218px}.car-info{bottom:6vh}.progress-container{right:12px}}
+    @media(max-width:700px){#particle-controls{right:12px;top:12px;width:218px}.car-info{top:8vh;left:5vw;max-width:68vw}.car-info .text-sm{font-size:.7rem}.progress-container{right:12px}}
 
   </style>
 </head>
@@ -139,7 +139,8 @@
     <div class="loader-bar-bg">
       <div class="loader-bar-fill" id="loader-fill"></div>
     </div>
-    <div class="font-mono text-xs mt-4 opacity-50">CALIBRATING MODEL SCALE...</div>
+    <div id="loader-status" class="font-mono text-xs mt-4 opacity-50" role="status">CALIBRATING MODEL SCALE...</div>
+    <button id="loader-retry" hidden style="margin-top:20px;padding:10px 18px;background:#eee;color:#111;border:0;cursor:pointer">Retry graphics</button>
   </div>
 
   <div id="webgl-container"></div>
@@ -156,6 +157,7 @@
     </div>
   </div>
 
+  <script>if(new URLSearchParams(location.search).has('debug')||new URLSearchParams(location.search).has('profile')){window.__showroomEarlyErrors=[];window.addEventListener('error',e=>{if(window.__showroomEarlyErrors.length<100)window.__showroomEarlyErrors.push({t:performance.now(),type:'early_error',message:e.message||e.target?.src||'resource error'});},true);}</script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
   <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
@@ -164,8 +166,37 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/ScrollTrigger.min.js"></script>
 
   <script>
+const PROFILE = (()=>{
+ const params=new URLSearchParams(location.search),enabled=params.has('debug')||params.has('profile');
+ const maxFrames=24000,maxEvents=4000,frames=[],events=[...(window.__showroomEarlyErrors||[])],pending=[];
+ let gl,ext,active=null,frame=null,overlay,run=null,nextId=0,dropped=0,disjoint=0,ready=false,lastOverlay=0,forced=null,refresh=60;
+ const time=()=>performance.now();
+ const event=(type,data={})=>{if(enabled&&events.length<maxEvents)events.push({t:time(),type,...data});};
+ if(enabled){window.addEventListener('error',e=>event('error',{message:e.message||e.target?.src||'resource error'}),true);window.addEventListener('unhandledrejection',e=>event('rejection',{message:String(e.reason)}));document.addEventListener('visibilitychange',()=>event('visibility',{hidden:document.hidden}));window.addEventListener('resize',()=>event('resize',{width:innerWidth,height:innerHeight}));}
+ function gpuStart(name,row){if(!ext||active||pending.length>=160||!row)return;try{const query=gl.createQuery();if(!query)return;gl.beginQuery(ext.TIME_ELAPSED_EXT,query);active={name,row,query};}catch(e){event('gpu_query_error',{message:String(e)});ext=null;}}
+ function gpuEnd(){if(!active)return;const part=active;active=null;try{gl.endQuery(ext.TIME_ELAPSED_EXT);pending.push(part);}catch(e){gl.deleteQuery(part.query);event('gpu_query_error',{message:String(e)});ext=null;}}
+ function poll(){if(!ext)return;try{if(gl.getParameter(ext.GPU_DISJOINT_EXT)){disjoint++;for(const p of pending){gl.deleteQuery(p.query);p.row.gpuDisjoint=true;}pending.length=0;return;}while(pending.length){const p=pending[0];if(!gl.getQueryParameter(p.query,gl.QUERY_RESULT_AVAILABLE))break;pending.shift();const ms=gl.getQueryParameter(p.query,gl.QUERY_RESULT)/1e6;gl.deleteQuery(p.query);p.row.gpu[p.name]=(p.row.gpu[p.name]||0)+ms;}}catch(e){event('gpu_poll_error',{message:String(e)});ext=null;}}
+ function pass(name,fn){if(!enabled||!frame)return fn();const parent=active?.name;if(parent)gpuEnd();const t=time();gpuStart(name,frame);try{return fn();}finally{gpuEnd();frame.cpu[name]=(frame.cpu[name]||0)+time()-t;if(parent)gpuStart(parent,frame);}}
+ function stage(name,fn,detail={}){if(!enabled)return fn();const t=time();try{return fn();}finally{event(name,{...detail,ms:time()-t});}}
+ function attach(r){if(!enabled)return;gl=r.getContext();ext=r.capabilities.isWebGL2?gl.getExtension('EXT_disjoint_timer_query_webgl2'):null;r.info.autoReset=false;const original=r.shadowMap.render;r.shadowMap.render=function(...args){return this.enabled&&(this.autoUpdate||this.needsUpdate)?pass('shadow',()=>original.apply(this,args)):original.apply(this,args);};event('renderer_created',{gpuTimer:!!ext,webgl2:r.capabilities.isWebGL2});r.domElement.addEventListener('webglcontextlost',()=>{event('context_lost');active=null;pending.length=0;ext=null;});r.domElement.addEventListener('webglcontextrestored',()=>{gl=r.getContext();ext=r.capabilities.isWebGL2?gl.getExtension('EXT_disjoint_timer_query_webgl2'):null;event('context_restored');});}
+ function begin(rawDt){if(!enabled)return;poll();renderer.info.reset();frame={id:nextId++,t:time(),interval:rawDt*1000,cpu:{},gpu:{},hidden:document.hidden,run:run?.label||null};}
+ function end(){if(!enabled||!frame)return;const info=renderer.info;Object.assign(frame,{cpuTotal:time()-frame.t,progress:displayedProgress,velocity:travel.velocity,car:Math.min(carsData.length-1,Math.floor(displayedProgress*carsData.length)),tier:performanceTier,particles:activeParticleCount(),draws:info.render.calls,triangles:info.render.triangles,points:info.render.points,programs:info.programs?.length??null,textures:info.memory.textures,geometries:info.memory.geometries,hand:!!handRig});if(frames.length<maxFrames)frames.push(frame);else dropped++;if(!ready){ready=true;event('first_render_submitted');}frame=null;if(overlay&&time()-lastOverlay>500){lastOverlay=time();const a=frames.slice(-120);const s=stats(a.map(f=>f.interval));overlay.querySelector('pre').textContent=`${s.n?Math.round(1000/s.median):'—'} fps median | p95 ${s.p95?.toFixed(1)??'—'} ms\n${activeParticleCount().toLocaleString()} particles | tier ${performanceTier}\n${info.render.calls} draws | ${info.programs?.length??'—'} programs\nGPU timers: ${ext?'on':'unavailable'} | ${frames.length} frames\n${run?run.label:'Ready to capture'}`;}}
+ const stats=values=>{const a=values.filter(v=>Number.isFinite(v)&&v>=0).sort((a,b)=>a-b);const q=p=>a.length?a[Math.max(0,Math.ceil(a.length*p)-1)]:null;return {n:a.length,median:q(.5),p95:q(.95),p99:q(.99),max:q(1),mean:a.length?a.reduce((s,v)=>s+v,0)/a.length:null};};
+ function memory(){const arrays=new Set(),texs=new Set(),geos=new Set();let buffers=0,textureBytes=0,unknownTextures=0;const attr=a=>{const arr=a?.array||a?.data?.array;if(arr&&!arrays.has(arr)){arrays.add(arr);buffers+=arr.byteLength;}};const texture=t=>{if(!t?.isTexture||texs.has(t))return;texs.add(t);const im=t.image;if(im?.data?.byteLength){textureBytes+=im.data.byteLength;return;}if(im?.width&&im?.height&&!t.isCompressedTexture){const b=t.type===THREE.FloatType?16:t.type===THREE.HalfFloatType?8:4;textureBytes+=Math.ceil(im.width*im.height*b*(t.generateMipmaps?4/3:1));}else unknownTextures++;};const target=t=>{if(t){texture(t.texture);texture(t.depthTexture);}};const visit=o=>{if(o.geometry&&!geos.has(o.geometry)){geos.add(o.geometry);Object.values(o.geometry.attributes||{}).forEach(attr);attr(o.geometry.index);}for(const m of Array.isArray(o.material)?o.material:[o.material])if(m){Object.values(m).forEach(texture);Object.values(m.uniforms||{}).forEach(u=>texture(u.value));}};scene.traverse(visit);texture(scene.environment);effect?.liquid?.surfaceScene.traverse(visit);effect?.liquid?.screen.traverse(visit);for(const t of [effect?.liquid?.opaque,effect?.liquid?.front,effect?.liquid?.normals,effect?.sim?.a,effect?.sim?.b,keyLight?.shadow?.map])target(t);return {estimatedBufferBytes:buffers,estimatedTextureBytes:textureBytes,unknownTextures,scope:'reachable scene resources; approximate, not exact GPU residency; excludes driver and renderbuffer overhead'};}
+ function report(){poll();const rows=frames.filter(f=>!f.hidden),passes={};for(const key of new Set(rows.flatMap(f=>[...Object.keys(f.cpu),...Object.keys(f.gpu)])))passes[key]={cpu:stats(rows.map(f=>f.cpu[key])),gpu:stats(rows.filter(f=>!f.gpuDisjoint).map(f=>f.gpu[key]))};const groups={};for(const f of rows){const k=f.run||'manual';(groups[k]??=[]).push(f);}let gpuName=null;try{const d=gl?.getExtension('WEBGL_debug_renderer_info');if(d)gpuName=gl.getParameter(d.UNMASKED_RENDERER_WEBGL);}catch{}return {schema:1,timingNotes:{frameInterval:'GSAP ticker wall-clock interval; foreground only in summary',cpu:'opaque CPU includes shadow CPU; effect update CPU includes simulation CPU',gpu:'opaque GPU excludes shadow via split non-overlapping queries; samples can arrive after frame, pending count identifies incomplete export',assets:'first render submitted is not a GPU completion fence; resource timing may be restricted by CORS'},baselineSHA256:'c0d3a3cea10fc66b20bbab2dc6b72a3ae8805d57df6202e395175045ca68fc86',revision:'phase2-fluid-route',shotAudit:window.showroom?.auditShots?.()||null,meta:{ua:navigator.userAgent,gpu:gpuName,viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,renderDpr:typeof renderer!=='undefined'?renderer?.getPixelRatio():null,refreshTarget:refresh,gpuTimers:!!ext,forcedTier:forced,preset:typeof EFFECT!=='undefined'?{...EFFECT}:null},summary:{frameInterval:stats(rows.map(f=>f.interval)),cpuFrame:stats(rows.map(f=>f.cpuTotal)),missedFrameRate:rows.length?rows.filter(f=>f.interval>1000/refresh*1.5).length/rows.length:null,passes,groups:Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,{interval:stats(v.map(f=>f.interval)),cpu:stats(v.map(f=>f.cpuTotal))}])),dropped,disjoint,pendingGpuQueries:pending.length},memory:ready?memory():null,models:typeof modelDiagnostics!=='undefined'?modelDiagnostics:[],events,resources:performance.getEntriesByType('resource').map(r=>({url:r.name,start:r.startTime,duration:r.duration,transfer:r.transferSize,encoded:r.encodedBodySize,decoded:r.decodedBodySize,responseEnd:r.responseEnd})),frames};}
+ function download(){const blob=new Blob([JSON.stringify(report())],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='showroom-profile-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ function sweep(seconds=24){if(run||!ready)return false;const start=time(),max=document.documentElement.scrollHeight-innerHeight;window.scrollTo(0,0);run={label:'settle-start',start,cancel:false};event('sweep_start',{seconds});const tick=()=>{if(!run)return;const elapsed=(time()-start)/1000;let p;if(elapsed<3){run.label='settle-start';p=0;}else if(elapsed<3+seconds){run.label='forward';p=(elapsed-3)/seconds;}else if(elapsed<6+seconds){run.label='end-hold';p=1;}else if(elapsed<6+2*seconds){run.label='reverse';p=1-(elapsed-6-seconds)/seconds;}else if(elapsed<9+2*seconds){run.label='start-hold';p=0;}else{event('sweep_end');run=null;return;}window.scrollTo(0,Math.round(max*p));requestAnimationFrame(tick);};requestAnimationFrame(tick);return true;}
+ function install(){if(!enabled||overlay)return;overlay=document.createElement('div');overlay.style.cssText='position:fixed;bottom:12px;left:12px;z-index:99;background:#111e;color:#fff;padding:10px;font:11px monospace;border:1px solid #777;max-width:270px;';overlay.innerHTML='<pre style="margin:0 0 8px;white-space:pre-wrap">Waiting for first render</pre><button>Run sweep</button> <button>Export JSON</button> <button>Clear</button><br><label>Tier <select><option value="auto">Auto</option><option value="0">0 (252k)</option><option>1</option><option>2</option><option>3</option></select></label> <label>Hz <input type="number" min="30" max="240" value="60" style="width:48px;color:#111"></label>';const [start,save,clear]=overlay.querySelectorAll('button');start.onclick=()=>run?(event('sweep_cancel'),run=null):sweep();save.onclick=download;clear.onclick=()=>{frames.length=events.length=0;dropped=0;event('capture_cleared');};overlay.querySelector('select').onchange=e=>{forced=e.target.value==='auto'?null:Number(e.target.value);event('tier_override',{forced});};overlay.querySelector('input').onchange=e=>refresh=Math.max(30,Math.min(240,Number(e.target.value)||60));const review=document.createElement('div');
+ review.style.cssText='display:flex;gap:4px;align-items:center;margin-top:5px';
+ review.innerHTML='<label>Car <select aria-label="Review car">'+Array.from({length:8},(_,i)=>'<option value="'+i+'">'+(i+1)+'</option>').join('')+'</select></label><label>Shot <select aria-label="Review shot"><option value=".06">Arrival</option><option value=".37">Ink</option><option value=".62">Hero</option><option value=".88">Dolly</option></select></label><button>View</button>';
+ review.querySelector('button').onclick=()=>{const [car,shot]=review.querySelectorAll('select');if(window.showroom)window.showroom.seek((+car.value+ +shot.value)/8);};
+ overlay.append(review);document.body.append(overlay);window.showroomProfile={report,download,sweep,stop(){run=null;},get ready(){return ready;},setTier(t){forced=t===null?null:Math.max(0,Math.min(3,t|0));},setRefresh(hz){refresh=Math.max(30,Math.min(240,hz));}};}
+ function cpu(name,fn){if(!enabled||!frame)return fn();const t=time();try{return fn();}finally{frame.cpu[name]=(frame.cpu[name]||0)+time()-t;}}
+ return {enabled,event,stage,pass,cpu,attach,begin,end,install,get forced(){return forced;}};
+})();
+
     const config = {
-      spacing: 60,
+      spacing: 32,
       targetSize: 8
     };
     const carsData = [{
@@ -220,16 +251,16 @@
 // One GPU particle body, shared by the visible and directional shadow passes.
 // The path is time-parameterized by the showroom sequence, not by curve length.
 const EFFECT = {
-  count:252000, radius:1.16, turbulence:0.00,
-  curlScale:.20, tail:.04, speed:.39, size:.40, attraction:1.00,
-  circulation:1.00, filaments:0.00, twist:.30, referenceFlow:true,
-  carCollision:true, collisionPadding:.04, liquidSurface:true, liquidGloss:2.00, liquidSplat:3.50,
-  studioKey:4.00, studioFill:.35, studioRim:.35, studioTop:.25,
+  count:252000, radius:.35, turbulence:2.30,
+  curlScale:.20, tail:.04, speed:.11, size:.62, attraction:1.00,
+  circulation:1.00, filaments:0.00, twist:2.50, referenceFlow:true,
+  carCollision:true, collisionPadding:.04, liquidSurface:true, liquidGloss:2.00, liquidSplat:1.00,
+  studioKey:2.50, studioFill:.60, studioRim:0.00, studioTop:0.00,
   studioKeyColor:'#fff7ef',studioFillColor:'#dce9ff',studioRimColor:'#e5efff',studioTopColor:'#fffbf5',
-  studioExposure:.45, studioReflections:.35, studioVignette:.40,
-  shadowStrength:1.00, exposure:1.48, color:'#ffffff', idle:true,
-  autoColor:true,wristColor:'#ffffff',wristAutoColor:true, cursorField:true, cursorRadius:24, cursorPull:0.00,
-  cursorDetract:0.00, cursorDrift:0.00, cursorRecovery:.30,
+  studioExposure:.40, studioReflections:1.30, studioVignette:.40,
+  shadowStrength:1.00, exposure:1.73, color:'#ffffff', idle:true,
+  autoColor:true,wristColor:'#ffffff',wristAutoColor:true, cursorField:true, cursorRadius:44, cursorPull:0.00,
+  cursorDetract:1.85, cursorDrift:0.00, cursorRecovery:.30,
   scrollElasticity:2.00
 };
 let effect, keyLight, fillLight, rimLight, topLight, ambientLight, poseAt, particleSpline, displayedProgress = 0;
@@ -406,16 +437,21 @@ function updatePointerField(dt,u){
   u.uCursorDetract.value=EFFECT.cursorDetract;
   u.uCursorTime.value=t;
 }
-const WRITE = {approach:.035, start:.10, finish:.32, depart:.40, hideStart:.69, hideEnd:.76};
-function writeState(phase, bounds, lastCar=false){
-  const t=ease((phase-WRITE.start)/(WRITE.finish-WRITE.start));
-  const left=bounds.x-.105,right=bounds.y+.105;
+// Shared reversible sequence: arrival / back-pass / inscription / hero / dolly.
+const WRITE={approach:.225,start:.285,finish:.555,depart:.615,hideStart:.725,hideEnd:.805};
+const SHOT={orbitEnd:.755,transitionStart:.755};
+function smoother(x){x=sat(x);return x*x*x*(x*(x*6-15)+10);}
+function writeState(phase,bounds,lastCar=false){
+  // Linear inscription coordinate: no deceleration or pause at either end.
+  const t=sat((phase-WRITE.start)/(WRITE.finish-WRITE.start));
+  const left=bounds.x-.075,right=bounds.y+.075;
   return {
     x:THREE.MathUtils.lerp(left,right,t),
     influence:band(phase,WRITE.approach,WRITE.start,WRITE.finish,WRITE.depart),
-    opacity:lastCar?1:1-ease((phase-WRITE.hideStart)/(WRITE.hideEnd-WRITE.hideStart))
+    opacity:lastCar?1:1-smoother((phase-WRITE.hideStart)/(WRITE.hideEnd-WRITE.hideStart))
   };
 }
+function smoothstepRange(x,a,b){return smoother((x-a)/(b-a));}
 const SAMPLE_COUNT=2048, GLYPH_W=256, GLYPH_H=128, GLYPH_COUNT=GLYPH_W*GLYPH_H;
 let seedState=224411;
 function random(){seedState=(Math.imul(seedState,1664525)+1013904223)>>>0;return seedState/4294967296;}
@@ -425,7 +461,7 @@ function particleDataTexture(data,w,h){
 }
 function titleLayout(aspect){
   const mobile=aspect<.85;
-  return {x:mobile?0:-.38,y:mobile?-.65:-.57,halfW:mobile?.88:.52,depth:4.35};
+  return {x:mobile?0:-.12,y:mobile?-.64:-.72,halfW:mobile?.83:.69,maxH:mobile?.35:.31};
 }
 function cameraBasis(position,look){
   const forward=look.clone().sub(position).normalize();
@@ -433,52 +469,134 @@ function cameraBasis(position,look){
   const up=right.clone().cross(forward).normalize();
   return {forward,right,up};
 }
+function screenWorld(position,basis,x,y,depth,aspect){
+  const half=depth*Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+  return position.clone().addScaledVector(basis.forward,depth)
+    .addScaledVector(basis.right,x*half*aspect).addScaledVector(basis.up,y*half);
+}
 function titlePose(position,look,aspect){
-  const layout=titleLayout(aspect), basis=cameraBasis(position,look);
-  const halfH=Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*layout.depth;
-  const c=position.clone().addScaledVector(basis.forward,layout.depth)
-    .addScaledVector(basis.right,layout.x*halfH*aspect).addScaledVector(basis.up,layout.y*halfH);
-  const width=layout.halfW*2*halfH*aspect;
-  // The title surface and every glyph target share the same aspect-correct transform.
-  return {center:c,right:basis.right,up:basis.up,width,height:Math.min(width/4,halfH*.45)};
+  const layout=titleLayout(aspect),basis=cameraBasis(position,look);
+  const tan=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+  // Keep the whole inscription above the real floor, not an arbitrary near-camera plane.
+  const bottomSlope=basis.forward.y+(layout.y-layout.maxH*.5)*tan*basis.up.y;
+  const groundLimit=bottomSlope<-.001?(position.y-.24)/(-bottomSlope):12;
+  const focusDistance=position.distanceTo(look);
+  const depth=Math.max(2.4,Math.min(focusDistance*.83,groundLimit,14));
+  const halfH=tan*depth,width=layout.halfW*2*halfH*aspect;
+  return {center:screenWorld(position,basis,layout.x,layout.y,depth,aspect),
+    right:basis.right,up:basis.up,width,height:Math.min(width/4,halfH*layout.maxH),depth};
+}
+// Shot-specific framing uses the real normalized bounding box, not a fixed camera radius.
+let exhibitBounds=[],shotFraming=[],compositionAspect=1;
+const shotAngles=[
+  [.62,-.57],[-.57,.66],[.68,-.55],[-.55,.62],
+  [.58,-.65],[-.65,.66],[.65,-.52],[-.52,.60]
+];
+function buildShotFraming(){
+  compositionAspect=camera.aspect;
+  exhibitBounds=loadedCars.map(g=>new THREE.Box3().setFromObject(g));
+  shotFraming=exhibitBounds.map((b,i)=>{
+    const valid=!b.isEmpty();
+    return {center:valid?b.getCenter(v3()):v3(0,1.4,loadedCars[i].position.z),
+      size:valid?b.getSize(v3()):v3(8,2.5,4)};
+  });
+}
+function localShot(i,phase){
+  const f=shotFraming[i],mobile=compositionAspect<.85;
+  const t=sat(phase/SHOT.orbitEnd),angles=shotAngles[i];
+  // Long gentle tracking motion, decelerate into hero, then release into the dolly.
+  const orbit=.46*smoothstepRange(phase,0,.23)+.54*smoothstepRange(phase,.58,SHOT.orbitEnd);
+  const theta=THREE.MathUtils.lerp(angles[0],angles[1],orbit)*(mobile?.62:.82);
+  const elevation=.20+.075*Math.sin(Math.PI*orbit)**2+.018*Math.sin(Math.PI*orbit)**2*Math.sin(i*.7);
+  const dir=v3(Math.cos(theta)*Math.cos(elevation),Math.sin(elevation),Math.sin(theta)*Math.cos(elevation));
+  const basis=cameraBasis(dir,v3());
+  const half=f.size.clone().multiplyScalar(.5);
+  const extent=axis=>Math.abs(axis.x)*half.x+Math.abs(axis.y)*half.y+Math.abs(axis.z)*half.z;
+  const tan=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+  const depth=extent(dir);
+  const desiredX=mobile?.77:.72,desiredY=mobile?.43:.57;
+  const radius=Math.max(10.2,depth*.76+extent(basis.right)/(tan*compositionAspect*desiredX),
+    depth*.72+extent(basis.up)/(tan*desiredY));
+  const push=1-.05*Math.sin(Math.PI*orbit)**2;
+  const distance=radius*push;
+  // Car occupies the middle-upper frame, with clear space below for the inscription.
+  const shift=basis.up.clone().multiplyScalar(-(mobile?.15:.20)*tan*distance);
+  const look=f.center.clone().add(shift),pos=look.clone().addScaledVector(dir,distance);
+  return {pos,look};
+}
+function cinematicPose(p){
+  const i=Math.min(carsData.length-1,Math.floor(sat(p)*carsData.length));
+  const phase=sat(p*carsData.length-i);
+  let a=localShot(i,phase);
+  if(i<carsData.length-1&&phase>SHOT.transitionStart){
+    a=localShot(i,SHOT.orbitEnd);
+    const b=localShot(i+1,0),t=smoothstepRange(phase,SHOT.transitionStart,1);
+    a.pos.lerp(b.pos,t);a.look.lerp(b.look,t);
+    // Small crane lift during the dolly; camera and target move together.
+    const lift=Math.sin(Math.PI*t)**2*.7;
+    a.pos.y+=lift;a.look.y+=lift*.55;
+  }
+  return {x:a.pos.x,y:a.pos.y,z:a.pos.z,lookX:a.look.x,lookY:a.look.y,lookZ:a.look.z};
+}
+// The route is a single clockwise stroke in projected space: down the left
+// flank, across the inscription, up the right flank, then over the top during
+// the dolly. Shared Hermite tangents maintain velocity through every join.
+// All coordinates are perspective-unprojected to actual world positions.
+function routeHermite(a,b,t){
+  const h=b[0]-a[0],u=sat((t-a[0])/h),u2=u*u,u3=u2*u;
+  const h00=2*u3-3*u2+1,h10=u3-2*u2+u,h01=-2*u3+3*u2,h11=u3-u2;
+  return [1,2,3].map((k)=>h00*a[k]+h10*h*a[k+3]+h01*b[k]+h11*h*b[k+3]);
+}
+function routeScreen(i,phase){
+  const layout=titleLayout(compositionAspect),mobile=compositionAspect<.85;
+  const bounds=effect.glyphs.bounds[i],left=layout.x+(bounds.x-.075)*layout.halfW*2,
+    right=layout.x+(bounds.y+.075)*layout.halfW*2;
+  const side=mobile?.67:.71,inkSpeed=(right-left)/(WRITE.finish-WRITE.start);
+  // [phase, x, y, title depth weight, dx/dphase, dy/dphase, dweight/dphase]
+  const nodes=[
+    [0,-.48,.46,0,0,-1.9,0],
+    [.13,Math.min(-side,left-.025),-.04,.20,-.15,-4.3,3.0],
+    [.235,Math.max(-.96,left-.065),layout.y+.10,.89,.05,-2.7,3.0],
+    [WRITE.start,left,layout.y,1,inkSpeed,0,0],
+    [WRITE.finish,right,layout.y,1,inkSpeed,0,0],
+    [.65,Math.min(.92,Math.max(side,right+.09)),layout.y+.38,.70,0,4.9,-3.3],
+    [.755,.68,.51,.08,0,3.0,-1.1],
+    [.92,-.34,.65,0,-4.1,-.2,0],
+    [1,-.48,.46,0,0,-1.9,0]
+  ];
+  if(phase>=WRITE.start&&phase<=WRITE.finish)return [left+inkSpeed*(phase-WRITE.start),layout.y,1];
+  for(let k=0;k<nodes.length-1;k++)if(phase<=nodes[k+1][0])return routeHermite(nodes[k],nodes[k+1],phase);
+  return nodes[nodes.length-1].slice(1,4);
 }
 function routePoint(p){
-  const i=Math.min(carsData.length-1,Math.floor(p*carsData.length));
-  const phase=p*carsData.length-i, car=loadedCars[i], pose=poseAt(p);
-  const pos=v3(pose.x,pose.y,pose.z),look=v3(pose.lookX,pose.lookY,pose.lookZ);
-  const basis=cameraBasis(pos,look);
-  const center=v3(car.position.x,1.7,car.position.z);
-  const angle=Math.atan2(pos.z-center.z,pos.x-center.x);
-  const dir=i%2===0?1:-1;
-  // A spiral in the orbiting camera's frame: near side -> far side -> near side.
-  const orbitT=sat(phase/.61);
-  const around=angle+dir*(-.95+orbitT*7.05);
-  const rad=4.45+.75*Math.sin(orbitT*6.283+.6);
-  let q=v3(center.x+Math.cos(around)*rad,1.75+1.12*Math.sin(orbitT*3.14159),center.z+Math.sin(around)*rad);
-  if(camera.aspect<.85){
-    const offset=q.clone().sub(center), across=offset.dot(basis.right);
-    q.addScaledVector(basis.right,-across*(1-camera.aspect/.85)*.68);
+  const i=Math.min(carsData.length-1,Math.floor(sat(p)*carsData.length)),phase=sat(p*carsData.length-i);
+  const pose=poseAt(p),pos=v3(pose.x,pose.y,pose.z),look=v3(pose.lookX,pose.lookY,pose.lookZ);
+  const basis=cameraBasis(pos,look),focus=pos.distanceTo(look),title=titlePose(pos,look,compositionAspect);
+  const [x,y,weight]=routeScreen(i,phase);
+  if(phase>=WRITE.start&&phase<=WRITE.finish){
+    const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1);
+    return title.center.clone().addScaledVector(title.right,write.x*title.width);
   }
-  // Lift over the roof, then dip into the far-side / occluded pass.
-  q.y+=.65*Math.sin(orbitT*6.283);
-  const title=titlePose(pos,look,camera.aspect);
-  const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1);
-  const sweep=title.center.clone().addScaledVector(title.right,write.x*title.width);
-  q.lerp(sweep,write.influence);
-  // During travel, keep the head alongside the dollying camera rather than stranding it at the previous car.
-  if(phase>.73){
-    const bridge=pos.clone().addScaledVector(basis.forward,10.5)
-      .addScaledVector(basis.right,dir*Math.min(2.7,3.7*camera.aspect)*Math.cos((phase-.73)/.27*Math.PI))
-      .addScaledVector(basis.up,.25+Math.sin((phase-.73)/.27*Math.PI)*1.15);
-    q.lerp(bridge,ease((phase-.73)/.14));
-    // Blend into the first orbit position of the next car, continuous at segment boundaries.
-    if(i<carsData.length-1 && phase>.90){
-      const nextP=(i+1)/carsData.length;
-      const next=routePoint(nextP+1e-8);
-      q.lerp(next,ease((phase-.90)/.10));
-    }
-  }
-  return q;
+  const tan=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+  const slope=basis.forward.y+y*tan*basis.up.y;
+  const desired=THREE.MathUtils.lerp(focus*1.12,title.depth,sat(weight));
+  // Smooth clearance, never hard clamp Y at the floor. Fade the correction out
+  // as we enter the already floor-safe title plane.
+  const maxDepth=slope<-.001?(pos.y-.16)/(-slope):1e5;
+  const excess=desired-maxDepth,soft=.16;
+  const correction=excess<=-soft?0:excess>=soft?excess:(excess+soft)**2/(4*soft);
+  const depth=desired-correction*(1-smoothstepRange(weight,.90,1));
+  return screenWorld(pos,basis,x,y,depth,compositionAspect);
+}
+// Keep the hand/cloud physically scaled near the title, with the full default
+// radius on the deep orbit. Preserve the user preset; this is shot framing.
+function compositionScale(phase){
+  const approach=smoothstepRange(phase,.205,WRITE.start);
+  const depart=1-smoothstepRange(phase,WRITE.finish,.65);
+  return 1-.73*Math.min(approach,depart);
+}
+function inscriptionLock(phase){
+  return smoothstepRange(phase,.205,WRITE.start)*(1-smoothstepRange(phase,WRITE.finish,.65));
 }
 // Scroll is an input target, not an instantaneous emitter position.
 // Distance is measured in showroom units, with a small virtual distance
@@ -505,65 +623,83 @@ function sampleEmitter(p,out){
 }
 // Symmetric acceleration and braking. Integrate in small time steps so
 // touchpad impulses, reversals and lower frame rates behave consistently.
-function advanceTravel(state,target,dt,maxSpeed=120,accel=320){
-  const n=Math.max(1,Math.ceil(dt/(1/120))),h=dt/n;
-  for(let j=0;j<n;j++){
-    const error=target-state.distance;
-    // Reserve braking distance for the velocity controller's response lag.
-    // A conservative stopping envelope prevents an endpoint collision / hard stop.
-    const braking=accel*.30,delay=.33;
-    const allowed=Math.sqrt((braking*delay)**2+2*braking*Math.abs(error))-braking*delay;
-    const gain=1.65+3.85*(1-Math.exp(-Math.abs(error)/9));
-    const desired=Math.sign(error)*Math.min(maxSpeed,Math.abs(error)*gain,allowed);
-    const dv=(desired-state.velocity)*(1-Math.exp(-h/.145));
-    state.velocity+=Math.max(-accel*h,Math.min(accel*h,dv));
-    const next=state.distance+state.velocity*h;
-    if(next<0||next>state.length){state.distance=Math.max(0,Math.min(state.length,next));state.velocity=0;}
-    else state.distance=next;
-    // Settle at sub-millimetre errors only; never snap at an authored knot.
-    if(Math.abs(error)<.0005&&Math.abs(state.velocity)<.005){state.distance=target;state.velocity=0;}
-  }
+// Exact one-pole distance response, monotone for a fixed or monotone target.
+// No underdamped spring, crossing the target, or corrective backward step.
+function advanceTravel(state,target,dt,maxSpeed=155){
+  target=Math.max(0,Math.min(state.length,target));
+  const error=target-state.distance;
+  const delta=Math.sign(error)*Math.min(Math.abs(error)*(1-Math.exp(-dt*7.5)),maxSpeed*dt);
+  state.distance+=delta;
+  if(Math.abs(target-state.distance)<.0001)state.distance=target;
+  state.velocity=dt>0?delta/dt:0;
   return state.distance;
+}
+// Equal scroll space per car, equal arc-distance increments *within* each car.
+// The director, camera and title are sampled from the same remapped progress.
+function scrollDistance(raw){
+  const n=carsData.length,q=sat(raw)*n,i=Math.min(n-1,Math.floor(q));
+  const a=pathDistanceAt(i/n),b=pathDistanceAt((i+1)/n);
+  return a+(b-a)*(q-i);
+}
+function scrollForProgress(p){
+  const n=carsData.length,q=sat(p)*n,i=Math.min(n-1,Math.floor(q));
+  const a=pathDistanceAt(i/n),b=pathDistanceAt((i+1)/n);
+  return (i+(pathDistanceAt(p)-a)/Math.max(1e-8,b-a))/n;
 }
 function updateScrollTravel(raw,dt){
   if(!travel.arc)return sat(raw);
-  advanceTravel(travel,pathDistanceAt(raw),dt);
+  advanceTravel(travel,scrollDistance(raw),dt);
   const p=progressAtDistance(travel.distance);
   sampleEmitter(p,travel.sample);
   if(!travel.headReady){travel.head.copy(travel.sample);travel.headReady=true;}
   if(dt>0){
     travel.worldSpeed.copy(travel.sample).sub(travel.head).divideScalar(dt);
-    // Target lag is a genuine world-space velocity response. Different
-    // parcels inherit different amounts, then spring back as scrolling slows.
-    const limit=Math.max(.65,Math.min(2.8,EFFECT.radius*2.8))*EFFECT.scrollElasticity;
-    travel.target.copy(travel.worldSpeed).multiplyScalar(-.085*EFFECT.scrollElasticity);
+    // Real velocity drag, with exponential recovery and no elastic overshoot.
+    const limit=Math.max(.35,Math.min(1.1,EFFECT.radius*1.9))*EFFECT.scrollElasticity;
+    travel.target.copy(travel.worldSpeed).multiplyScalar(-.034*EFFECT.scrollElasticity);
     if(travel.target.length()>limit)travel.target.setLength(limit);
-    const n=Math.max(1,Math.ceil(dt*120)),h=dt/n;
-    for(let j=0;j<n;j++){
-      travel.offsetVelocity.addScaledVector(travel.target,62*h);
-      travel.offsetVelocity.addScaledVector(travel.offset,-62*h);
-      travel.offsetVelocity.multiplyScalar(Math.exp(-12.0*h));
-      travel.offset.addScaledVector(travel.offsetVelocity,h);
-    }
+    travel.offset.lerp(travel.target,1-Math.exp(-dt*9.5));
   }
   travel.head.copy(travel.sample);
   return p;
 }
+// Bake the actual world trajectory, rather than interpolating a sequence of
+// moving camera-relative targets. A symmetric low-pass rounds high-curvature
+// joins while the exact inscription stroke is retained without displacement.
+function bakeFluidRoute(count){
+  const guide=Array.from({length:count},(_,k)=>routePoint(k/(count-1)));
+  const radius=Math.ceil(count/8*.085),sigma=radius*.48,weights=[];
+  for(let j=-radius;j<=radius;j++)weights.push(Math.exp(-.5*(j/sigma)**2));
+  const points=guide.map((q,k)=>{
+    const phase=(k/(count-1)*carsData.length)%1;
+    const distance=phase<WRITE.start?WRITE.start-phase:phase>WRITE.finish?phase-WRITE.finish:0;
+    const blend=smoothstepRange(distance,0,.065);
+    if(blend<1e-6)return q.clone();
+    const smooth=v3();let total=0;
+    for(let j=-radius;j<=radius;j++){
+      const ix=k+j,w=weights[j+radius];
+      // Linear endpoint extension preserves the entering/exiting tangent.
+      let v=guide[Math.max(0,Math.min(count-1,ix))];
+      if(ix<0)v=guide[0].clone().addScaledVector(guide[1].clone().sub(guide[0]),ix);
+      else if(ix>=count)v=guide[count-1].clone().addScaledVector(guide[count-1].clone().sub(guide[count-2]),ix-count+1);
+      smooth.addScaledVector(v,w);total+=w;
+    }
+    return q.clone().lerp(smooth.multiplyScalar(1/total),blend);
+  });
+  return points;
+}
 function rebuildParticleSpline(){
   if(!effect||!poseAt)return;
-  const knots=[];
-  // Uniform time samples preserve alignment with camera keyframes.
-  for(let i=0;i<=768;i++)knots.push(routePoint(i/768));
-  particleSpline=new THREE.CatmullRomCurve3(knots,false,'centripetal');
-  for(let i=0;i<SAMPLE_COUNT;i++){
-    const p=particleSpline.getPoint(i/(SAMPLE_COUNT-1));
-    p.toArray(effect.pathData,i*4);
-  }
+  compositionAspect=camera.aspect;
+  const points=bakeFluidRoute(SAMPLE_COUNT);
+  // Both GPU simulation and CPU orientation use this same dense rail.
+  particleSpline=new THREE.CatmullRomCurve3(points.filter((_,i)=>i%4===0||i===SAMPLE_COUNT-1),false,'centripetal');
+  for(let i=0;i<SAMPLE_COUNT;i++)points[i].toArray(effect.pathData,i*4);
   effect.pathTex.needsUpdate=true;
   const arc=new Float64Array(SAMPLE_COUNT),a=effect.pathData;
   // The virtual metric is equivalent to adding a small timeline dimension.
   // It prevents rapid camera motion when the particle path briefly stalls.
-  const virtualStep=100/(SAMPLE_COUNT-1);
+  const virtualStep=16/(SAMPLE_COUNT-1);
   for(let j=1;j<SAMPLE_COUNT;j++){const i=j*4;
     arc[j]=arc[j-1]+Math.hypot(a[i]-a[i-4],a[i+1]-a[i-3],a[i+2]-a[i-2],virtualStep);
   }
@@ -713,17 +849,30 @@ function emptyCollisionAtlas(){
   tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.generateMipmaps=false;tex.needsUpdate=true;
   return {texture:tex,bounds:particleDataTexture(new Float32Array(carsData.length*4),carsData.length,1),valid:0};
 }
-function queueCollisionCapture(colliders){
-  let index=0;
-  const job=()=>{
-    if(index>=loadedCars.length)return;
-    if(Math.abs(travel.velocity)>.8){setTimeout(job,350);return;}
-    try{buildCarCollisionAtlas(index++,colliders);}
-    catch(e){console.warn('Deferred car collision capture failed',e);}
-    const checkbox=document.getElementById('p-car-collision');if(checkbox)checkbox.disabled=false;
-    if(index<loadedCars.length)setTimeout(job,250);
-  };
-  setTimeout(job,1000);
+// All synchronous readbacks and distance-field builds happen behind the loader.
+function loaderStatus(message,fraction){
+  const status=document.getElementById('loader-status');
+  if(status)status.textContent=message;
+  if(Number.isFinite(fraction))document.getElementById('loader-fill').style.width=(100*fraction)+'%';
+}
+function nextPaint(){return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));}
+function assertGraphics(){if(renderer.getContext().isContextLost())throw new Error('Graphics context was lost during preparation.');}
+function showStartupFailure(error){
+  PROFILE.event('startup_failed',{message:String(error)});
+  console.error('Showroom startup failed',error);
+  loaderStatus('GRAPHICS UNAVAILABLE. CLOSE OTHER 3D TABS IF NEEDED, THEN RETRY.');
+  const button=document.getElementById('loader-retry');
+  button.hidden=false;button.onclick=()=>location.reload();
+}
+async function prepareCollisionAtlas(colliders){
+  for(let car=0;car<loadedCars.length;car++){
+    loaderStatus('PREPARING COLLISION '+(car+1)+' / '+loadedCars.length,.72+.13*car/loadedCars.length);
+    await nextPaint();assertGraphics();
+    try{PROFILE.stage('collision_prepare',()=>buildCarCollisionAtlas(car,colliders),{car,name:carsData[car].name});}
+    catch(e){PROFILE.event('collision_failed',{car,message:String(e)});console.warn('Collision unavailable for '+carsData[car].name,e);}
+    assertGraphics();
+  }
+  PROFILE.event('collision_ready',{valid:colliders.valid,total:loadedCars.length});
 }
 
 const COLLISION_GLSL=`
@@ -761,7 +910,8 @@ attribute float aIndex;
 uniform sampler2D uHandTexture,uHandTexturePrev;
 uniform float uHandFrameMix;
 uniform vec3 uFaceForward,uFaceRight,uFaceUp;
-uniform float uHandReady,uHandSpeed,uHandSize;
+uniform vec3 uWristLocal[2],uWristAxisLocal[2];
+uniform float uHandReady,uHandSpeed,uHandSize,uHandRadius,uHandClock,uThumbSign,uPairSideView;
 uniform float uTravelDirection;
 uniform sampler2D uPath,uGlyph,uPaint;
 uniform float uProgress,uTime,uRadius,uCurl,uTurb,uTail,uSize,uAttract,uForm,uWrite,uCar,uTitleWidth,uTitleHeight,uPxScale,uShadowPass;
@@ -910,39 +1060,70 @@ void main(){
   vec3 p=uUseSimulation>.5?center+sim.xyz*uRadius:center+local+wisps*(local*.64+shedding*.9);
   float elasticWeight=.18+.82*(.55*age+.45*aSeed.w);
   p+=uElasticOffset*elasticWeight;
-  // The hand is made from the same particles, never a separate rendered mesh.
-  // Its wrist overlaps the cloud and emits fresh material into the wake.
+  // Four interleaved lanes: left/right skin, left/right wrist. Everything
+  // else is the shared liquid wake, partitioned by the stable particle seed.
   float laneId=mod(aIndex,11.);
+  float handIndex=laneId<4.?mod(laneId,2.):step(.5,aSeed.w);
+  float handSide=handIndex*2.-1.;
+  // Mirror around the travel-local lateral axis, with thumbs facing inwards.
+  float mirrorX=-handSide*uThumbSign;
+  float scale=uHandRadius*uHandSize;
+  float reach=sin(uHandClock*1.35+handIndex*2.4);
+  float handHalfSpread=scale*(.52+.08*uHandSpeed);
+  vec3 pairOffset=handSide*(uFaceRight*handHalfSpread+uFaceUp*scale*.42*uPairSideView);
+  vec3 handBase=pathAt(uProgress)+uIdleOffset+uElasticOffset*.56
+    +pairOffset+uFaceUp*reach*scale*.035
+    +uFaceForward*scale*(-.43+.07*reach+.08*uHandSpeed);
+  vec3 wq=mix(uWristLocal[0],uWristLocal[1],handIndex);
+  wq.x*=mirrorX;wq.z*=1.+uHandSpeed*.16;
+  vec3 wrist=handBase+(uFaceRight*wq.x+uFaceUp*wq.y+uFaceForward*wq.z)*scale+uElasticOffset*wq.z*.16;
+  vec3 aq=mix(uWristAxisLocal[0],uWristAxisLocal[1],handIndex);
+  aq.x*=mirrorX;aq.z*=1.+uHandSpeed*.16;
+  vec3 fingerAxis=normalize(uFaceRight*aq.x+uFaceUp*aq.y+uFaceForward*aq.z);
+  vec3 wristBack=-fingerAxis;
+  // Pair of overlapping streams, with each plume staying behind its own
+  // animated wrist, never projecting onto the finger side.
+  if(uHandReady>.001){
+    p+=pairOffset*.74*uHandReady;
+    float d=dot(p-wrist,wristBack);
+    float rear=sqrt(d*d+.0064*uRadius*uRadius);
+    p+=wristBack*(rear-d)*uHandReady;
+  }
   float isHand=0.;
   float isWrist=0.;
   vec3 handNormal=uFaceForward;
-  if(uHandReady>.001 && laneId<2.){
+  if(uHandReady>.001 && laneId<4.){
     float slot=mod(floor(aIndex/11.)*67.,8192.);
-    vec2 handUV=vec2((mod(slot,128.)+.5)/128.,(floor(slot/128.)+.5)/64.);
+    vec2 handUV=vec2((mod(slot,128.)+.5)/128.,(floor(slot/128.)+64.*handIndex+.5)/128.);
     vec4 handSample=texture2D(uHandTexture,handUV);
     if(uHandFrameMix<.999)handSample=mix(texture2D(uHandTexturePrev,handUV),handSample,uHandFrameMix);
-    vec3 wrist=pathAt(uProgress)+uIdleOffset+uElasticOffset*.56-uFaceForward*uRadius*(.83+.25*uHandSpeed);
-    float scale=uRadius*uHandSize;
-    if(laneId<.5){
+    if(laneId<2.){
       vec3 q=handSample.xyz;
+      q.x*=mirrorX;
       float cuff=smoothstep(-.04,.24,q.z);
       // A thin liquid skin follows every animated vertex, with irregular splash detail.
       q.xy+=aSphere.xy*.009*(.4+uHandSpeed);
       q.z*=1.+uHandSpeed*.16;
       q.x+=sin(q.z*3.1+aSeed.x*6.28)*uHandSpeed*.015;
-      vec3 target=wrist+(uFaceRight*q.x+uFaceUp*q.y+uFaceForward*q.z)*scale;
+      vec3 target=handBase+(uFaceRight*q.x+uFaceUp*q.y+uFaceForward*q.z)*scale;
       target+=uElasticOffset*q.z*.16;
       isHand=uHandReady*handSample.w*cuff;
       handNormal=normalize(uFaceRight*q.x+uFaceUp*q.y+uFaceForward*.1+vec3(.0001));
       p=mix(p,target,isHand);
     }else{
-      // A turbulent, conical wrist source blends into the original parcel positions.
+      // Emit exclusively out of the cut wrist. The cone is orthogonal to the
+      // actual animated finger axis, and its older parcels merge rearwards.
       float emitAge=fract(aSeed.x+uFlowClock*.78);
       float ang=aSeed.y*6.283+emitAge*(2.2+uTwist);
-      float rr=(.13+.35*emitAge)*sqrt(aSeed.z)*scale;
-      vec3 wake=wrist+uFaceRight*cos(ang)*rr+uFaceUp*sin(ang)*rr
-        -uFaceForward*emitAge*scale*(.63+uHandSpeed*.8);
-      wake+=uElasticOffset*emitAge*.8;
+      float rr=(.11+.24*emitAge)*sqrt(aSeed.z)*scale;
+      vec3 coneRight=normalize(cross(uFaceUp,fingerAxis)+uFaceRight*.0001);
+      vec3 coneUp=normalize(cross(fingerAxis,coneRight));
+      vec3 wake=wrist+coneRight*cos(ang)*rr+coneUp*sin(ang)*rr
+        +wristBack*emitAge*scale*(.63+uHandSpeed*.8);
+      // Let inertia tug the plume laterally/backwards, never into the fingers.
+      vec3 drag=uElasticOffset*emitAge*.8;
+      drag-=fingerAxis*max(0.,dot(drag,fingerAxis));
+      wake+=drag;
       float emission=uHandReady*(1.-smoothstep(.33,.92,emitAge));
       isWrist=emission;
       p=mix(p,wake,emission);
@@ -955,13 +1136,13 @@ void main(){
   vec3 glyph=texture2D(uGlyph,vec2((mod(j,256.)+.5)/256.,(floor(j/256.)+uCar*128.+.5)/(128.*8.))).xyz;
   float ahead=uWrite-glyph.x;
   float localWrite=smoothstep(-.12,-.025,ahead)*(1.-smoothstep(.035,.20,ahead));
-  float form=uForm*eligible*localWrite*(1.-isHand);
+  float form=uForm*eligible*localWrite*(1.-max(isHand,isWrist));
   vec3 goal=uTitleCenter+uTitleRight*glyph.x*uTitleWidth+uTitleUp*glyph.y*uTitleHeight;
   goal+=cross(uTitleRight,uTitleUp)*glyph.z*.06;
   p=mix(p,goal,form);
   p=mix(p,distortCursor(p,aSeed.y,form),mix(uUseSimulation>.5?.42:1.,1.,isHand));
   // The persistent simulation already projects every ordinary parcel.
-  if(uUseSimulation<.5||uHandSpeed>.18||max(isHand,isWrist)>.001||form>.001||(uPointerAmount>.001&&max(uPointerStrength,uCursorDetract)>.001))p=projectCarCollision(p);
+  if(uUseSimulation<.5||uHandReady>.001||form>.001||(uPointerAmount>.001&&max(uPointerStrength,uCursorDetract)>.001))p=projectCarCollision(p);
   p.y=max(.045,p.y);
   vec3 pigment=paintAt(-p.z/uCarSpacing);
   pigment=mix(pigment*.72,min(vec3(1.),pigment*1.18+vec3(.025)),smoothstep(.15,.85,aSeed.w));
@@ -1260,7 +1441,7 @@ function stepReferenceSimulation(dt){
   const previous=renderer.getRenderTarget();
   try{
     renderer.setRenderTarget(sim.b);
-    renderer.render(sim.scene,sim.camera);
+    PROFILE.pass('simulation',()=>renderer.render(sim.scene,sim.camera));
   }finally{renderer.setRenderTarget(previous);}
   [sim.a,sim.b]=[sim.b,sim.a];
   sim.hasFrame=true;
@@ -1481,6 +1662,7 @@ function updatePerformance(rawDt){
     else fastSeconds=0;
     performanceCheck=0;
   }
+  if(PROFILE.forced!==null)performanceTier=PROFILE.forced;
   const active=activeParticleCount();
   if(effect.g.drawRange.count!==active){
     effect.g.setDrawRange(0,active);
@@ -1491,7 +1673,7 @@ function renderShowroom(){
   renderFrame++;
   renderer.shadowMap.needsUpdate=renderFrame%(performanceTier>=2?3:performanceTier===1?2:1)===0||!keyLight.shadow.map;
   const l=effect&&effect.liquid;
-  if(!l||!EFFECT.liquidSurface){renderer.render(scene,camera);return;}
+  if(!l||!EFFECT.liquidSurface){PROFILE.pass('particle_fallback',()=>renderer.render(scene,camera));return;}
   const size=renderer.getDrawingBufferSize(new THREE.Vector2());
   const W=Math.max(1,Math.floor(size.x)),H=Math.max(1,Math.floor(size.y));
   const scale=Math.min(coarseInput?.65:.76,liquidScales[performanceTier]);
@@ -1509,12 +1691,12 @@ function renderShowroom(){
     // Render visible car materials once. The cheap offscreen particle material
     // still participates in customDepthMaterial shadows, but skips all color work.
     effect.points.material=effect.opaqueSkip;renderer.autoClear=true;
-    renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);effect.points.material=mainMat;
+    PROFILE.pass('opaque',()=>{renderer.setRenderTarget(l.opaque);renderer.render(scene,camera);});effect.points.material=mainMat;
     renderer.shadowMap.enabled=false;renderer.setClearColor(0x000000,0);
     l.common.uPxScale.value=effect.shared.uPxScale.value*(l.h/l.H)*EFFECT.liquidSplat;
     l.common.uLiquidRadiusScale.value=EFFECT.liquidSplat;
-    l.points.material=l.depthMat;renderer.setRenderTarget(l.front);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);
-    l.points.material=l.normalMat;renderer.setRenderTarget(l.normals);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);
+    l.points.material=l.depthMat;PROFILE.pass('front_depth',()=>{renderer.setRenderTarget(l.front);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);});
+    l.points.material=l.normalMat;PROFILE.pass('normal_density',()=>{renderer.setRenderTarget(l.normals);renderer.clear(true,true,true);renderer.render(l.surfaceScene,camera);});
     const u=l.resolve;
     u.uBase.value.copy(effect.lit.uBase.value);u.uAutoColor.value=effect.lit.uAutoColor.value;
     u.uWristBase.value.copy(effect.lit.uWristBase.value);u.uWristAutoColor.value=effect.lit.uWristAutoColor.value;
@@ -1531,7 +1713,7 @@ function renderShowroom(){
     u.uGloss.value=EFFECT.liquidGloss;u.uVignette.value=EFFECT.studioVignette;
     if(keyLight.shadow.map){u.uShadowMap.value=keyLight.shadow.map.texture;u.uShadowReady.value=shadows?1:0;}
     u.uShadowStrength.value=EFFECT.shadowStrength;
-    renderer.setRenderTarget(prev);renderer.render(l.screen,l.screenCam);
+    PROFILE.pass('resolve',()=>{renderer.setRenderTarget(prev);renderer.render(l.screen,l.screenCam);});
   }catch(error){
     console.warn("Liquid rendering failed; restoring particle rendering",error);EFFECT.liquidSurface=false;
     effect.points.material=mainMat;mainMat.colorWrite=write;renderer.setRenderTarget(prev);renderer.setClearColor(clear,alpha);renderer.shadowMap.enabled=shadows;renderer.render(scene,camera);
@@ -1585,7 +1767,8 @@ function updateStudioLighting(x,z){
 // The supplied animated GLB is only a deformation source. It is never rendered
 // as a solid mesh: its area-weighted surface is sampled into the original fluid.
 const HAND_SAMPLE_COUNT=8192;
-const handData=new Float32Array(HAND_SAMPLE_COUNT*4),handPreviousData=new Float32Array(HAND_SAMPLE_COUNT*4);
+const handData=new Float32Array(HAND_SAMPLE_COUNT*4*2),handPreviousData=new Float32Array(HAND_SAMPLE_COUNT*4*2);
+let nextGrasp=0;
 let handRig=null, handRequest=0, handSpeed=0, handBlend=0;
 let handAxis='auto',handFlip=false,handSize=2.35;
 const handRandom=(()=>{let n=0x917abc;return()=>{n=(Math.imul(n,1664525)+1013904223)>>>0;return n/4294967296;};})();
@@ -1671,7 +1854,15 @@ function buildHandRig(gltf){
     dirty:true,clock:0,basisX:v3(),basisY:v3(),basisZ:v3(),anchor:v3(),scale:1};
   orientHand(rig);
   captureHandPoses(rig);
+  rig.pair=[0,1].map(i=>({gesture:10,grip:0,open:0,poseClock:i*.7,
+    wristLocal:v3(),wristAxis:v3(0,0,1),wristLocalPrev:v3(),wristAxisPrev:v3(0,0,1),sampled:false}));
   return rig;
+}
+function setThumbSide(rig){
+  let thumb=null;
+  rig.root.traverse(n=>{if(n.isBone&&/Flng01_Dedao|thumb.*(?:01|1|proximal|base)/i.test(n.name)&&!thumb)thumb=n;});
+  const ref=rig.carpalBone||rig.wristBone;
+  rig.thumbSign=thumb&&ref?Math.sign(thumb.getWorldPosition(v3()).sub(ref.getWorldPosition(v3())).dot(rig.basisX))||1:1;
 }
 function orientHand(rig){
   const size=rig.bounds.getSize(v3()),center=rig.bounds.getCenter(v3());
@@ -1689,7 +1880,7 @@ function orientHand(rig){
     for(const r of rig.records)for(let i=0;i<r.rest.length;i+=3){
       const z=v.fromArray(r.rest,i).sub(rig.anchor).dot(rig.basisZ);min=Math.min(min,z);max=Math.max(max,z);
     }
-    rig.scale=1/Math.max(1e-7,max-min);rig.dirty=true;return;
+    rig.scale=1/Math.max(1e-7,max-min);setThumbSide(rig);rig.dirty=true;return;
   }
   const axis=handAxis==='auto'?(size.x>=size.y&&size.x>=size.z?'x':size.y>=size.z?'y':'z'):handAxis;
   const z=rig.basisZ.set(0,0,0);z[axis]=1;
@@ -1712,12 +1903,26 @@ function orientHand(rig){
   const up=Math.abs(z.y)>.85?v3(0,0,-1):v3(0,-1,0);
   rig.basisX.crossVectors(up,z).normalize();rig.basisY.crossVectors(z,rig.basisX).normalize();
   rig.anchor.copy(center);rig.anchor[axis]=wristAtMin?rig.bounds.min[axis]:rig.bounds.max[axis];
-  rig.scale=1/Math.max(1e-7,size[axis]);rig.dirty=true;
+  rig.scale=1/Math.max(1e-7,size[axis]);setThumbSide(rig);rig.dirty=true;
 }
-function sampleAnimatedHand(rig,u){
-  if(rig.sampled)handPreviousData.set(handData);
+function sampleAnimatedHand(rig,state,index){
+  const offset=index*HAND_SAMPLE_COUNT*4;
+  if(state.sampled)handPreviousData.set(handData.subarray(offset,offset+HAND_SAMPLE_COUNT*4),offset);
   rig.root.updateMatrixWorld(true);
   const p=v3();
+  // Match the emitter to the same animated, normalized rig frame as the skin.
+  const localPoint=state.wristLocal,localAxis=state.wristAxis;
+  const prevPoint=state.wristLocalPrev,prevAxis=state.wristAxisPrev;
+  prevPoint.copy(localPoint);prevAxis.copy(localAxis);
+  localPoint.set(0,0,0);localAxis.set(0,0,1);
+  if(handAxis==='auto'&&rig.wristBone&&rig.carpalBone){
+    p.copy(rig.wristBone.getWorldPosition(p)).sub(rig.anchor);
+    localPoint.set(p.dot(rig.basisX),p.dot(rig.basisY),p.dot(rig.basisZ)).multiplyScalar(rig.scale);
+    p.set(1,0,0).applyQuaternion(rig.carpalBone.getWorldQuaternion(new THREE.Quaternion()));
+    localAxis.set(p.dot(rig.basisX),p.dot(rig.basisY),p.dot(rig.basisZ)).normalize();
+    if(localAxis.z<.15)localAxis.set(0,0,1);
+  }
+  if(!state.sampled){prevPoint.copy(localPoint);prevAxis.copy(localAxis);}
   for(const r of rig.records){
     handMatrices(r);
     for(let j=0;j<r.vertices.length;j++){
@@ -1729,13 +1934,21 @@ function sampleAnimatedHand(rig,u){
     }
   }
   for(let i=0;i<rig.samples.length;i++){
-    const s=rig.samples[i],a=rig.records[s.ri].deformed,j=i*4;
+    const s=rig.samples[i],a=rig.records[s.ri].deformed,j=offset+i*4;
     for(let k=0;k<3;k++)handData[j+k]=a[s.a*3+k]*s.wa+a[s.b*3+k]*s.wb+a[s.c*3+k]*s.wc;
     handData[j+3]=1;
   }
-  if(!rig.sampled)handPreviousData.set(handData);
-  rig.sampled=true;u.uHandTexture.value.needsUpdate=true;u.uHandTexturePrev.value.needsUpdate=true;u.uHandFrameMix.value=0;
-  rig.dirty=false;
+  if(!state.sampled)handPreviousData.set(handData.subarray(offset,offset+HAND_SAMPLE_COUNT*4),offset);
+  state.sampled=true;
+}
+function sampleHandPair(rig,u){
+  for(let i=0;i<2;i++){
+    const state=rig.pair[i];
+    rig.poseClock=state.poseClock;rig.open=state.open;rig.grip=state.grip;
+    applyHandPose(rig,0);sampleAnimatedHand(rig,state,i);
+  }
+  u.uHandTexture.value.needsUpdate=true;u.uHandTexturePrev.value.needsUpdate=true;u.uHandFrameMix.value=0;
+  rig.dirty=false;rig.clock=0;
 }
 // Sample three actual authored poses from Anim01 once, then continuously blend
 // the rig in pose space. No timeline loop, no scrubbing through unwanted fists.
@@ -1781,23 +1994,31 @@ function updateHand(dt,u){
   handBlend+=((handRig?1:0)-handBlend)*(1-Math.exp(-dt/.23));
   u.uHandSpeed.value=handSpeed;u.uHandReady.value=handBlend;u.uHandSize.value=handSize;
   const r=handRig;if(!r)return;
-  r.poseClock+=dt;r.gesture+=dt;
-  // Fast scroll: reach/open. Slower scroll: relax. A tap makes one grasp/release.
-  const openTarget=ease(speed);
-  r.open+=(openTarget-r.open)*(1-Math.exp(-dt/(openTarget>r.open?.115:.32)));
-  const gesture=r.gesture;
-  const gripTarget=gesture<.20?ease(gesture/.20):gesture<.34?1:gesture<.92?1-ease((gesture-.34)/.58):0;
-  r.grip+=(gripTarget-r.grip)*(1-Math.exp(-dt/.075));
+  // Both hands reach with scroll speed; closing state is independent.
+  for(const state of r.pair){
+    state.poseClock+=dt;state.gesture+=dt;
+    const openTarget=ease(speed);
+    state.open+=(openTarget-state.open)*(1-Math.exp(-dt/(openTarget>state.open?.115:.32)));
+    const gesture=state.gesture;
+    const gripTarget=gesture<.20?ease(gesture/.20):gesture<.34?1:gesture<.92?1-ease((gesture-.34)/.58):0;
+    state.grip+=(gripTarget-state.grip)*(1-Math.exp(-dt/.075));
+  }
   r.clock+=dt;
   const interval=1/(performanceTier>=2?18:coarseInput?24:30);
   u.uHandFrameMix.value=sat(r.clock/interval);
-  if(r.dirty||r.clock>=interval){
-    applyHandPose(r,dt);sampleAnimatedHand(r,u);r.clock=0;
+  if(r.dirty||r.clock>=interval)sampleHandPair(r,u);
+  const blend=u.uHandFrameMix.value;
+  for(let i=0;i<2;i++){
+    const state=r.pair[i];
+    u.uWristLocal.value[i].copy(state.wristLocalPrev).lerp(state.wristLocal,blend);
+    u.uWristAxisLocal.value[i].copy(state.wristAxisPrev).lerp(state.wristAxis,blend).normalize();
   }
+  u.uHandClock.value=r.pair[0].poseClock;u.uThumbSign.value=r.thumbSign||1;
 }
 function triggerHand(){
   const r=handRig;if(!r||!r.clip)return;
-  r.gesture=0;
+  r.pair[nextGrasp].gesture=0;
+  nextGrasp=1-nextGrasp;
 }
 function installHandGestures(){
   let start=null,lastTouch=0;
@@ -1818,7 +2039,7 @@ function makeHandLoader(){
 }
 function acceptHand(gltf,token){
   if(token!==handRequest)return;
-  try{const r=buildHandRig(gltf);handRig=r;handBlend=0;sampleAnimatedHand(r,effect.shared);handStatus(r.clip?'Hand loaded • tap to grasp':'Hand loaded • no animation clip');document.getElementById('hand-picker').hidden=true;}
+  try{const r=buildHandRig(gltf);handRig=r;handBlend=0;nextGrasp=0;sampleHandPair(r,effect.shared);handStatus(r.clip?'Two hands loaded • tap alternates left / right':'Two hands loaded • no animation clip');document.getElementById('hand-picker').hidden=true;}
   catch(e){console.error(e);handStatus('Hand error: '+e.message);}
 }
 async function loadHandFile(file){
@@ -1837,10 +2058,10 @@ function installHandControls($){
   $('hand-flip').onchange=e=>{handFlip=e.target.checked;if(handRig)orientHand(handRig);};
   $('hand-size').oninput=e=>handSize=+e.target.value;
   // Load the optimized remote hand automatically, even when the HTML is opened locally.
-  const token=++handRequest,{l,draco}=makeHandLoader();
+  const token=++handRequest,{l,draco}=makeHandLoader(),handStart=performance.now();PROFILE.event('hand_request');
   picker.textContent='LOADING HAND…';
-  l.load('https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/hand_animation.glb',g=>{draco.dispose();acceptHand(g,token);if(!handRig)picker.textContent='LOAD HAND GLB';},undefined,e=>{
-    draco.dispose();if(token===handRequest&&!handRig){picker.textContent='LOAD HAND GLB';handStatus('Remote hand failed; select a local GLB.');console.warn('Hand GLB unavailable',e);}
+  l.load('https://pub-a56d70d158b1414d83c3856ea210601c.r2.dev/Cars/optimized-car-and-hand-models/hand_animation.glb',g=>{draco.dispose();PROFILE.event('hand_decoded',{elapsed:performance.now()-handStart});PROFILE.stage('hand_rig',()=>acceptHand(g,token));if(!handRig)picker.textContent='LOAD HAND GLB';},undefined,e=>{
+    draco.dispose();PROFILE.event('hand_failed',{elapsed:performance.now()-handStart});if(token===handRequest&&!handRig){picker.textContent='LOAD HAND GLB';handStatus('Remote hand failed; select a local GLB.');console.warn('Hand GLB unavailable',e);}
   });
 }
 
@@ -1867,7 +2088,9 @@ function createEffect(){
   const U=x=>({value:x});
   const shared={
     uFaceForward:U(v3(0,0,1)),uFaceRight:U(v3(1,0,0)),uFaceUp:U(v3(0,1,0)),uTravelDirection:U(1),
-    uHandTexture:U(particleDataTexture(handData,128,64)),uHandTexturePrev:U(particleDataTexture(handPreviousData,128,64)),uHandFrameMix:U(1),uHandReady:U(0),uHandSpeed:U(0),uHandSize:U(2.35),
+    uWristLocal:U([v3(),v3()]),uWristAxisLocal:U([v3(0,0,1),v3(0,0,1)]),
+    uHandRadius:U(.58),uHandClock:U(0),uThumbSign:U(1),uPairSideView:U(0),
+    uHandTexture:U(particleDataTexture(handData,128,128)),uHandTexturePrev:U(particleDataTexture(handPreviousData,128,128)),uHandFrameMix:U(1),uHandReady:U(0),uHandSpeed:U(0),uHandSize:U(2.35),
     uPath:U(pathTex),uGlyph:U(glyphs.texture),uPaint:U(paletteTex),uCarSpacing:U(config.spacing),uProgress:U(0),uElasticOffset:U(v3()),uIdleOffset:U(v3()),uTime:U(0),uFlowClock:U(0),
     uFilaments:U(EFFECT.filaments),uTwist:U(EFFECT.twist),uUseSimulation:U(0),uSimState:U(null),uSimStatePrev:U(null),uSimBlend:U(1),uCollisionAtlas:U(colliders.texture),uCollisionBounds:U(colliders.bounds),uCollisionEnabled:U(EFFECT.carCollision?1:0),uCollisionPadding:U(EFFECT.collisionPadding),uRadius:U(EFFECT.radius),uCurl:U(EFFECT.curlScale),
     uTurb:U(EFFECT.turbulence),uTail:U(EFFECT.tail),uSize:U(EFFECT.size),uAttract:U(EFFECT.attraction),uForm:U(0),uWrite:U(-.6),uCar:U(0),
@@ -1897,7 +2120,7 @@ function createEffect(){
       float x=vUv.x-.5;
       float n=(noise(vUv*vec2(128.,32.))-.5)*.036;
       // Deposit the title only in the wake of the cloud's actual head coordinate.
-      float a=ink*smoothstep(.012,.065,uWrite-x+n)*uOpacity;
+      float a=ink*smoothstep(-.006,.055,uWrite-x+n)*uOpacity;
       gl_FragColor=vec4(.035,.04,.045,a*.95);
     }`}));
   title.renderOrder=4;title.frustumCulled=false;scene.add(title);
@@ -1906,7 +2129,7 @@ function createEffect(){
   effect.sim=createReferenceSimulation(sphere,seeds,shared);
   effect.liquid=makeLiquidPipeline(g,shared);
   rebuildParticleSpline();
-  queueCollisionCapture(colliders);
+  // Collision capture is explicitly awaited by preflight before interaction.
 }
 function setLightUniforms(){
   const u=effect.lit;
@@ -1922,62 +2145,70 @@ function setLightUniforms(){
 function pointsShadowEnabled(){return !!(effect&&effect.points.castShadow&&renderer.shadowMap.enabled);}
 let eddyTime=0, flowClock=0;
 const coarseInput=matchMedia('(pointer: coarse)').matches;
-const idleTrack={clock:0,quiet:0,blend:0,offset:v3(),previous:v3(),velocity:v3(),local:v3(),goal:v3(),points:[],curve:null};
-function idleWaypoint(){
-  const a=random()*Math.PI*2,r=1.4+random()*1.45;
-  return v3(Math.cos(a)*r,Math.sin(a)*r*.48+.25,(random()-.5)*1.7);
-}
-function idleSegment(){
-  const f=idleTrack;
-  if(!f.points.length)f.points=[idleWaypoint(),v3(),idleWaypoint(),idleWaypoint()];
-  else{f.points.shift();f.points.push(idleWaypoint());}
-  f.curve=new THREE.CatmullRomCurve3(f.points,false,'centripetal');
-}
+const idleTrack={clock:0,quiet:0,blend:0,offset:v3(),previous:v3(),velocity:v3(),local:v3(),goal:v3()};
 function updateIdleTrack(dt,u){
-  const f=idleTrack,scrolling=Math.abs(travel.velocity)>.45||Math.abs(scrollProgress-displayedProgress)>.0004;
+  const f=idleTrack,scrolling=Math.abs(travel.velocity)>.18||Math.abs(scrollDistance(scrollProgress)-travel.distance)>.025;
   f.quiet=scrolling?0:f.quiet+dt;
-  const wanted=EFFECT.idle&&f.quiet>.45?1:0;
-  f.blend+=(wanted-f.blend)*(1-Math.exp(-dt/(wanted?.65:.28)));
-  if(!f.curve)idleSegment();
-  if(wanted||f.blend>.025){
-    f.clock+=dt*.36;
-    while(f.clock>=1){f.clock-=1;idleSegment();}
-    // Only the center span of the four-point Catmull-Rom path is traversed.
-    f.curve.getPoint((1+f.clock)/3,f.local);
-  }
+  const wanted=EFFECT.idle&&f.quiet>.25?1:0;
+  f.blend+=(wanted-f.blend)*(1-Math.exp(-dt/(wanted?.85:.24)));
+  // A non-repeating, continuously advancing orbit, not random opposing knots.
+  // Slow modulation gives organic drift without ever changing orbit direction.
+  f.clock+=dt*(.54+.065*Math.sin(f.clock*.37));
+  const a=f.clock;
+  f.local.set(.72*Math.cos(a)+.14*Math.cos(a*1.71+.4),.47*Math.sin(a)+.10*Math.sin(a*1.31),.24*Math.sin(a*.79+.9));
   f.previous.copy(f.offset);
-  f.goal.copy(f.local).applyQuaternion(camera.quaternion).multiplyScalar(f.blend);
-  f.offset.lerp(f.goal,1-Math.exp(-dt/.12));
+  const phase=displayedProgress*carsData.length-Math.min(carsData.length-1,Math.floor(displayedProgress*carsData.length));
+  const clearance=(1-.91*inscriptionLock(phase))*(compositionAspect<.85?.60:.82);
+  f.goal.copy(f.local).applyQuaternion(camera.quaternion).multiplyScalar(f.blend*clearance);
+  f.offset.lerp(f.goal,1-Math.exp(-dt/.18));
   f.velocity.copy(f.offset).sub(f.previous).divideScalar(Math.max(.001,dt));
   u.uIdleOffset.value.copy(f.offset);
 }
 
 const faceFrame={q:new THREE.Quaternion(),goal:new THREE.Quaternion(),matrix:new THREE.Matrix4(),
-  a:v3(),b:v3(),forward:v3(),right:v3(),up:v3(),worldUp:v3(0,1,0),direction:1,ready:false};
+  a:v3(),b:v3(),forward:v3(),right:v3(),up:v3(),worldUp:v3(0,1,0),
+  previousForward:v3(),projectedUp:v3(),transport:new THREE.Quaternion(),direction:1,ready:false};
 function updateFaceFrame(p,dt,u){
   const f=faceFrame;
   // Arc-length lookahead avoids noisy changes on closely spaced spline samples.
   if(Math.abs(travel.velocity)>.12)f.direction=Math.sign(travel.velocity);
-  const d=pathDistanceAt(p),span=.85;
+  const d=pathDistanceAt(p),span=1.65;
   sampleEmitter(progressAtDistance(d-span),f.a);
   sampleEmitter(progressAtDistance(d+span),f.b);
   f.forward.copy(f.b).sub(f.a);
   if(f.forward.lengthSq()>1e-8){
     f.forward.normalize().multiplyScalar(f.direction);
-    if(idleTrack.blend>.075&&idleTrack.velocity.lengthSq()>.008){
+    const index=Math.min(carsData.length-1,Math.floor(p*carsData.length)),phase=p*carsData.length-index;
+    const lock=inscriptionLock(phase);
+    if(idleTrack.blend>.075&&idleTrack.velocity.lengthSq()>.008&&lock<.95){
       const idleDir=idleTrack.velocity.clone().normalize();
-      f.forward.lerp(idleDir,ease(idleTrack.blend));
-      if(f.forward.lengthSq()<.002)f.forward.copy(idleDir);
-      f.forward.normalize();
+      // Small idle steering, never enough to cancel or reverse the spline tangent.
+      f.forward.lerp(idleDir,.20*ease(idleTrack.blend)*(1-lock)).normalize();
     }
-    // Use a stable perpendicular when flying almost vertically.
-    f.right.crossVectors(f.worldUp,f.forward);
-    if(f.right.lengthSq()<.0025){
-      f.right.set(1,0,0).applyQuaternion(f.q);
-      f.right.addScaledVector(f.forward,-f.right.dot(f.forward));
-      if(f.right.lengthSq()<1e-6)f.right.crossVectors(v3(0,0,1),f.forward);
+    // The writing tangent is now part of the continuous route itself. No
+    // separate forced heading that could flip the hands at the stroke edge.
+    // Rotation-minimizing transport through steep/vertical turns. World-up
+    // alignment is restored gradually, rather than flipping at a pole.
+    if(!f.ready){
+      f.up.copy(f.worldUp).addScaledVector(f.forward,-f.worldUp.dot(f.forward));
+      if(f.up.lengthSq()<.001)f.up.set(0,0,1).addScaledVector(f.forward,-f.forward.z);
+      f.up.normalize();
+    }else{
+      f.previousForward.set(0,0,1).applyQuaternion(f.q);
+      f.up.set(0,1,0).applyQuaternion(f.q);
+      if(f.previousForward.dot(f.forward)<-.999)f.transport.setFromAxisAngle(f.up,Math.PI);
+      else f.transport.setFromUnitVectors(f.previousForward,f.forward);
+      f.up.applyQuaternion(f.transport);
+      f.up.addScaledVector(f.forward,-f.up.dot(f.forward)).normalize();
+      f.projectedUp.copy(f.worldUp).addScaledVector(f.forward,-f.worldUp.dot(f.forward));
+      const strength=f.projectedUp.length();
+      if(strength>.20){
+        f.projectedUp.normalize();
+        const angle=Math.atan2(f.forward.dot(f.a.crossVectors(f.up,f.projectedUp)),f.up.dot(f.projectedUp));
+        f.up.applyAxisAngle(f.forward,angle*(1-Math.exp(-dt*2.8))*ease((strength-.20)/.5));
+      }
     }
-    f.right.normalize();f.up.crossVectors(f.forward,f.right).normalize();
+    f.right.crossVectors(f.up,f.forward).normalize();f.up.crossVectors(f.forward,f.right).normalize();
     f.matrix.makeBasis(f.right,f.up,f.forward);
     f.goal.setFromRotationMatrix(f.matrix);
     if(!f.ready){f.q.copy(f.goal);f.ready=true;}
@@ -1986,6 +2217,8 @@ function updateFaceFrame(p,dt,u){
   u.uFaceRight.value.set(1,0,0).applyQuaternion(f.q);
   u.uFaceUp.value.set(0,1,0).applyQuaternion(f.q);
   u.uFaceForward.value.set(0,0,1).applyQuaternion(f.q);
+  // Keep both wrists legible when their natural lateral separation points into the lens.
+  u.uPairSideView.value=ease((Math.abs(u.uFaceRight.value.dot(camera.getWorldDirection(f.a)))-.48)/.45);
   u.uTravelDirection.value=f.direction;
 }
 function updateEffect(p,dt){
@@ -1996,10 +2229,10 @@ function updateEffect(p,dt){
     eddyTime+=dt*EFFECT.speed;
     flowClock+=dt*EFFECT.speed*EFFECT.circulation;
   }
-  const title=titlePose(camera.position,currentLookTarget,camera.aspect);
-  u.uProgress.value=p;u.uElasticOffset.value.copy(travel.offset);u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
+  const title=titlePose(camera.position,currentLookTarget,compositionAspect);
+  u.uProgress.value=p;u.uElasticOffset.value.copy(travel.offset).multiplyScalar(1-.88*inscriptionLock(phase));u.uTime.value=eddyTime;u.uFlowClock.value=flowClock;
   u.uCollisionEnabled.value=EFFECT.carCollision?1:0;u.uCollisionPadding.value=EFFECT.collisionPadding;
-  u.uFilaments.value=EFFECT.filaments;u.uTwist.value=EFFECT.twist;u.uRadius.value=EFFECT.radius;u.uCurl.value=EFFECT.curlScale;
+  u.uFilaments.value=EFFECT.filaments;u.uTwist.value=EFFECT.twist;u.uRadius.value=EFFECT.radius*compositionScale(phase);u.uHandRadius.value=Math.max(.58,EFFECT.radius)*compositionScale(phase);u.uCurl.value=EFFECT.curlScale;
   u.uTurb.value=EFFECT.turbulence;u.uTail.value=EFFECT.tail;u.uSize.value=EFFECT.size;u.uAttract.value=EFFECT.attraction;
   const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1);
   u.uForm.value=write.influence;u.uWrite.value=write.x;u.uCar.value=i;
@@ -2088,15 +2321,18 @@ function installParticleControls(){
     let currentLookTarget = new THREE.Vector3(0, 1.5, 0);
     let scrollProgress = 0;
 
+    let experienceReady=false,recoveryTimeout=0;
     function init() {
       scene = new THREE.Scene();
       scene.background = new THREE.Color(0xe8e9eb);
       scene.fog = new THREE.FogExp2(0xe8e9eb, 0.006);
       camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1000);
       camera.position.set(12 * 0.7, 2.5, 12 * 0.7);
-      renderer = new THREE.WebGLRenderer({
-        antialias:false,powerPreference:'high-performance',alpha:false
-      });
+      try{
+        renderer = new THREE.WebGLRenderer({
+          antialias:false,powerPreference:'high-performance',alpha:false
+        });
+      }catch(error){showStartupFailure(error);return;}
       renderer.setSize(innerWidth, innerHeight);
       renderer.setPixelRatio(Math.min(devicePixelRatio, coarseInput?1:1.35));
       renderer.outputEncoding = THREE.sRGBEncoding;
@@ -2105,19 +2341,27 @@ function installParticleControls(){
       renderer.shadowMap.enabled = true;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       document.getElementById('webgl-container').appendChild(renderer.domElement);
-      renderer.domElement.addEventListener('webglcontextlost',e=>{
+      PROFILE.attach(renderer);
+       renderer.domElement.addEventListener('webglcontextlost',e=>{
         e.preventDefault();console.warn('Showroom GPU context lost; waiting for recovery.');
         let notice=document.getElementById('gpu-recovery');
         if(!notice){notice=document.createElement('div');notice.id='gpu-recovery';notice.style.cssText='position:fixed;left:15px;top:15px;z-index:45;background:#222;color:#fff;padding:8px;font:11px monospace';document.body.append(notice);}
         notice.textContent='Recovering graphics context…';
+        clearTimeout(recoveryTimeout);
+        recoveryTimeout=setTimeout(()=>{
+          if(!renderer.getContext().isContextLost())return;
+          notice.textContent='Graphics recovery stalled. ';
+          const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=()=>location.reload();notice.append(retry);
+        },8000);
       });
       renderer.domElement.addEventListener('webglcontextrestored',()=>{
+        clearTimeout(recoveryTimeout);
         performanceTier=3;frameAverage=25;fastSeconds=0;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
         if(effect?.sim){const sim=effect.sim;sim.hasFrame=false;sim.accumulator=0;sim.previousProgress=displayedProgress;sim.previousIdle.copy(effect.shared.uIdleOffset.value);effect.shared.uSimState.value=sim.init;effect.shared.uSimStatePrev.value=sim.init;effect.shared.uSimBlend.value=1;}
         document.getElementById('gpu-recovery')?.remove();
       });
       // Dynamic-range studio environment is local; no remote HDR is required.
-      try{scene.environment=buildStudioEnvironment().texture;}
+      try{scene.environment=PROFILE.stage('studio_environment',()=>buildStudioEnvironment().texture);}
       catch(error){console.warn('Studio HDR generation failed',error);}
       ambientLight = new THREE.AmbientLight(0xe8efff, 0.18); scene.add(ambientLight);
       const key = new THREE.DirectionalLight(EFFECT.studioKeyColor, EFFECT.studioKey);
@@ -2286,18 +2530,19 @@ function installParticleControls(){
       const draco = new THREE.DRACOLoader();
       draco.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/');
       loader.setDRACOLoader(draco);
-      let count = 0; const failed = [],settled=new Set();
+      let count = 0; const failed = [],settled=new Set(),assetStart=[],assetProgress=[];
       function finish(i, model) {
         if(settled.has(i))return;
         settled.add(i);
+        PROFILE.event('car_settle',{car:i,name:carsData[i].name,success:!!model,elapsed:performance.now()-assetStart[i]});
         const group = new THREE.Group();
         group.position.z = -i * config.spacing;
         if(model) {
           try{
             sanitizeCarGeometry(model);
             normalizeModel(model);
-            try{paintColors[i]=extractCarPaint(model,carsData[i].fallbackPaint);}catch(err){console.warn("Paint sampling failed for "+carsData[i].name,err);paintColors[i]=new THREE.Color(carsData[i].fallbackPaint).convertSRGBToLinear();}
-            group.add(batchStaticCar(model,i));
+            try{paintColors[i]=PROFILE.stage('paint_sample',()=>extractCarPaint(model,carsData[i].fallbackPaint),{car:i});}catch(err){console.warn("Paint sampling failed for "+carsData[i].name,err);paintColors[i]=new THREE.Color(carsData[i].fallbackPaint).convertSRGBToLinear();}
+            group.add(PROFILE.stage('car_batch',()=>batchStaticCar(model,i),{car:i,name:carsData[i].name}));
           }catch(err){
             // Never let optional optimization prevent this car settling.
             console.warn('Model optimization skipped for '+carsData[i].name,err);
@@ -2307,98 +2552,90 @@ function installParticleControls(){
         }
         else failed.push(carsData[i].name);
         scene.add(group); loadedCars[i]=group; count++;
-        document.getElementById('loader-fill').style.width=(count/carsData.length*100)+'%';
+        loaderStatus('LOADING MODEL '+count+' / '+carsData.length,.72*count/carsData.length);
         if(count===carsData.length) {
           if(failed.length) { const notice=document.createElement('div');notice.id='asset-notice';notice.textContent='Unavailable models: '+failed.join(', ');document.body.append(notice); }
-          startExperience();
+          draco.dispose();
+          startExperience().catch(showStartupFailure);
         }
       }
       carsData.forEach((data,i)=>{
+        assetStart[i]=performance.now();PROFILE.event('car_request',{car:i,name:data.name,url:data.url});
         loader.load(data.url,gltf=>{
+          PROFILE.event('car_decoded',{car:i,elapsed:performance.now()-assetStart[i]});
           const model=gltf.scene;
           model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;for(const m of (Array.isArray(o.material)?o.material:[o.material]))if(m)studioMaterials.add(m);}});
           finish(i,model);
-        },undefined,error=>{console.error('Could not load '+data.name,error);finish(i,null);});
+        },xhr=>{if(PROFILE.enabled&&xhr.loaded!==assetProgress[i]&&xhr.total&&xhr.loaded>=xhr.total){assetProgress[i]=xhr.loaded;PROFILE.event('car_download_complete',{car:i,bytes:xhr.loaded,elapsed:performance.now()-assetStart[i]});}},error=>{console.error('Could not load '+data.name,error);finish(i,null);});
       });
     }
 
-    function startExperience() {
-      gsap.to('#loader', {
-        y: '-100%',
-        duration: 1.2,
-        ease: 'power4.inOut'
-      });
-      document.body.style.height = `${carsData.length*400}vh`;
+    // Render the exact normal passes, rather than relying on renderer.compile(),
+    // which cannot initialize all transmission, custom-depth and texture paths.
+    const shotFrustum=new THREE.Frustum(),shotProjection=new THREE.Matrix4();
+    function setExhibitPose(p){
+      const pos=poseAt(p);
+      camera.position.set(pos.x,pos.y,pos.z);
+      currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
+      const carPhase=p*carsData.length,active=Math.min(carsData.length-1,Math.floor(carPhase));
+      camera.updateMatrixWorld(true);
+      shotFrustum.setFromProjectionMatrix(shotProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+      for(let k=0;k<loadedCars.length;k++){
+        loadedCars[k].visible=k===active||(Math.abs(k-active)===1&&shotFrustum.intersectsBox(exhibitBounds[k]));
+      }
+      updateStudioLighting(currentLookTarget.x,currentLookTarget.z);
+    }
+    async function preflightShowroom(){
+      await prepareCollisionAtlas(effect.colliders);
+      const passes=[];
+      for(let car=0;car<loadedCars.length;car++){
+        // Opposing orbit views plus the real dual-car dolly render.
+        for(const phase of [.12,.38,.62,.89])passes.push({car,p:(car+phase)/loadedCars.length});
+      }
+      for(let i=0;i<passes.length;i++){
+        const {car,p}=passes[i];
+        loaderStatus('PREPARING STUDIO '+(car+1)+' / '+loadedCars.length,.85+.14*i/passes.length);
+        await nextPaint();assertGraphics();
+        const before=renderer.info.programs.length;
+        PROFILE.stage('warm_render',()=>{
+          setExhibitPose(p);
+          updateEffect(p,0);
+          renderShowroom();
+        },{car,progress:p,programsBefore:before});
+        PROFILE.event('warm_programs',{car,progress:p,before,after:renderer.info.programs.length});
+      }
+      // Warm the reference advection pass without advancing the visible timeline.
+      const sim=effect.sim;
+      if(sim&&EFFECT.referenceFlow){
+        const target=renderer.getRenderTarget();
+        try{renderer.setRenderTarget(sim.b);PROFILE.stage('warm_simulation',()=>renderer.render(sim.scene,sim.camera));}
+        finally{renderer.setRenderTarget(target);}
+      }
+      // Initialize the optional ordinary point rendering shader as well.
+      setExhibitPose(0);faceFrame.ready=false;updateEffect(0,0);
+      PROFILE.stage('warm_fallback',()=>renderer.render(scene,camera));
+      PROFILE.stage('warm_final',()=>renderShowroom());
+      // This is intentionally a one-time startup fence, never in the animation loop.
+      PROFILE.stage('warm_gpu_fence',()=>renderer.getContext().finish());
+      assertGraphics();
+      PROFILE.event('preflight_ready',{programs:renderer.info.programs.length,collisionFields:effect.colliders.valid});
+      loaderStatus('STUDIO READY',1);
+      await nextPaint();
+    }
+    async function startExperience() {
+      PROFILE.event('experience_start');
       gsap.registerPlugin(ScrollTrigger);
-      const radius = Math.max(12,Math.min(19,12 / Math.max(.63,camera.aspect)));
-      const baseHeight = 2.5;
-      const keyframes = [];
-      const firstCar = loadedCars[0];
-      keyframes.push({
-        progress: 0,
-        x: firstCar.position.x + radius * 0.7,
-        y: baseHeight,
-        z: firstCar.position.z + radius * 0.7,
-        lookX: firstCar.position.x,
-        lookY: 1.5,
-        lookZ: firstCar.position.z
-      });
-      loadedCars.forEach((car, i) => {
-        const dir = i % 2 === 0 ? 1 : -1;
-        const carZ = car.position.z;
-        const carX = car.position.x;
-        const segmentStart = i / carsData.length;
-        const segmentLen = 1 / carsData.length;
-        const orbitSteps = 6;
-        for (let s = 0; s <= orbitSteps; s++) {
-          const t = s / orbitSteps;
-          const angle = t * Math.PI * 1.5 * dir;
-          const startAngle = dir > 0 ? 0.4 : Math.PI - 0.4;
-          const actualAngle = startAngle + angle;
-          if (i === 0 && s === 0) continue;
-          keyframes.push({
-            progress: segmentStart + t * segmentLen * 0.75,
-            x: carX + Math.cos(actualAngle) * radius,
-            y: baseHeight + Math.sin(t * Math.PI) * 0.6,
-            z: carZ + Math.sin(actualAngle) * radius,
-            lookX: carX,
-            lookY: 1.5,
-            lookZ: carZ
-          });
-        }
-        if (i < loadedCars.length - 1) {
-          const nextCar = loadedCars[i + 1];
-          const nextDir = (i + 1) % 2 === 0 ? 1 : -1;
-          keyframes.push({
-            progress: segmentStart + segmentLen * 0.85,
-            x: carX + nextDir * radius * 0.5,
-            y: baseHeight + 0.8,
-            z: (carZ + nextCar.position.z) / 2,
-            lookX: nextCar.position.x,
-            lookY: 1.5,
-            lookZ: nextCar.position.z
-          });
-        }
-      });
-      keyframes.sort((a, b) => a.progress - b.progress);
+      buildShotFraming();
+      poseAt=cinematicPose;
 
-      // Centripetal Catmull–Rom through the original camera positions; same orbit timing,
-      // but continuously varying tangents rather than repeated stop/start easing.
-      const cameraCurve = new THREE.CatmullRomCurve3(
-        keyframes.map(k=>v3(k.x,k.y,k.z)),false,'centripetal'
-      );
-      poseAt = function(progress) {
-        progress=sat(progress); let i=0;
-        while(i<keyframes.length-2 && keyframes[i+1].progress<progress)i++;
-        const a=keyframes[i],b=keyframes[i+1],span=b.progress-a.progress;
-        const t=span>0?sat((progress-a.progress)/span):0;
-        const pos=cameraCurve.getPoint((i+t)/(keyframes.length-1));
-        const l=ease(t);
-        return {x:pos.x,y:pos.y,z:pos.z,lookX:THREE.MathUtils.lerp(a.lookX,b.lookX,l),
-          lookY:THREE.MathUtils.lerp(a.lookY,b.lookY,l),
-          lookZ:THREE.MathUtils.lerp(a.lookZ,b.lookZ,l)};
-      };
-      createEffect(); installParticleControls(); installPointerField(); installHandGestures();
+      PROFILE.stage('effect_create',createEffect); installParticleControls(); installPointerField(); installHandGestures(); PROFILE.install();
+      await preflightShowroom();
+      experienceReady=true;
+      document.getElementById('p-car-collision').disabled=!effect.colliders.valid;
+      document.body.style.height = `${carsData.length*400}vh`;
+      gsap.to('#loader',{y:'-100%',duration:1.2,ease:'power4.inOut',onComplete:()=>{
+        document.getElementById('loader').hidden=true;PROFILE.event('loader_revealed');
+      }});
       let prior=performance.now();
       const initial=poseAt(0);camera.position.set(initial.x,initial.y,initial.z);
       currentLookTarget.set(initial.lookX,initial.lookY,initial.lookZ);camera.lookAt(currentLookTarget);
@@ -2411,33 +2648,63 @@ function installParticleControls(){
           scrollProgress = self.progress;
         }
       });
+      const submitted=new Set();
       gsap.ticker.add(() => {
         const now=performance.now(),rawDt=(now-prior)/1000,dt=Math.min(.12,rawDt);prior=now;
         if(renderer.getContext().isContextLost())return;
+        PROFILE.begin(rawDt);
         updatePerformance(rawDt);
         // All scene elements follow the same distance-based inertial timeline.
         displayedProgress=updateScrollTravel(scrollProgress,dt);
-        const pos=poseAt(displayedProgress);
-        camera.position.set(pos.x,pos.y,pos.z);
-        currentLookTarget.set(pos.lookX,pos.lookY,pos.lookZ);camera.lookAt(currentLookTarget);
-        // Follow the active exhibit with the original four-light studio rig.
-        const carPhase=displayedProgress*carsData.length,active=Math.min(carsData.length-1,Math.floor(carPhase));
-        const phase=carPhase-active;
-        // Only the current exhibit is rendered; include next only during the dolly.
-        // This avoids uploading the million-triangle Mustang at the beginning of Blue FD.
-        const nextVisible=phase>.70&&active<carsData.length-1;
-        for(let k=0;k<loadedCars.length;k++)loadedCars[k].visible=k===active||(nextVisible&&k===active+1);
-        const z=currentLookTarget.z,x=currentLookTarget.x;
-        updateStudioLighting(x,z);
-        updateEffect(displayedProgress,dt);
+        setExhibitPose(displayedProgress);
+        PROFILE.cpu('effect_update',()=>updateEffect(displayedProgress,dt));
         updateUI(displayedProgress);
         renderShowroom();
+        if(PROFILE.enabled){for(let k=0;k<loadedCars.length;k++)if(loadedCars[k].visible&&!submitted.has(k)){submitted.add(k);PROFILE.event('car_first_render_submitted',{car:k,name:carsData[k].name});}}
+        PROFILE.end();
       });
       window.showroom = {get progress(){return displayedProgress;},get scrollVelocity(){return travel.velocity;},get particleSpline(){return particleSpline;},
-        get particleObject(){return effect.points;},get handLoaded(){return !!handRig;},get activeParticles(){return activeParticleCount();},get handOpen(){return handRig?.open||0;},get idlePosition(){return idleTrack.offset.clone();},loadHand:loadHandFile,triggerHand,get loadedCars(){return loadedCars;},
+        get particleObject(){return effect.points;},get handLoaded(){return !!handRig;},get activeParticles(){return activeParticleCount();},get handOpen(){return handRig?(handRig.pair[0].open+handRig.pair[1].open)*.5:0;},get handPair(){return handRig?.pair.map(s=>({open:s.open,grip:s.grip,gesture:s.gesture}));},get idlePosition(){return idleTrack.offset.clone();},loadHand:loadHandFile,triggerHand,get loadedCars(){return loadedCars;},
         get diagnostics(){return {fps:Math.round(1000/Math.max(1,frameAverage)),tier:performanceTier,requestedParticles:EFFECT.count,activeParticles:activeParticleCount(),models:modelDiagnostics,contextLost:renderer.getContext().isContextLost()};},
         get paintColors(){return paintColors.map(c=>c?.clone().convertLinearToSRGB().getHexString());},
-        seek(p){window.scrollTo(0,sat(p)*(document.documentElement.scrollHeight-innerHeight));}};
+        get choreography(){const p=displayedProgress,i=Math.min(carsData.length-1,Math.floor(p*carsData.length)),phase=p*carsData.length-i;
+          return {car:i,phase,write:writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1),camera:poseAt(p),head:sampleEmitter(p,v3()).toArray(),visible:loadedCars.map(c=>c.visible)};},
+        auditShots(){
+          let maxGap=0,maxCameraGap=0,maxInkError=0,minDepth=Infinity,maxCarScreenExtent=0,clips=0;
+          const sample=[];
+          const corners=b=>{const a=[];for(const x of [b.min.x,b.max.x])for(const y of [b.min.y,b.max.y])for(const z of [b.min.z,b.max.z])a.push(v3(x,y,z));return a;};
+          for(let i=0;i<carsData.length;i++){
+            if(i){const a=routePoint(i/8-1e-7),b=routePoint(i/8+1e-7);maxGap=Math.max(maxGap,a.distanceTo(b));const c=poseAt(i/8-1e-7),d=poseAt(i/8+1e-7);maxCameraGap=Math.max(maxCameraGap,Math.hypot(c.x-d.x,c.y-d.y,c.z-d.z));}
+            for(let k=0;k<=100;k++){
+              const phase=k/100*SHOT.orbitEnd,p=(i+phase)/8;
+              const q=this.inspectShot(p);minDepth=Math.min(minDepth,q.head[2]);
+              if(phase>=WRITE.start&&phase<=WRITE.finish){
+                const actual=sampleEmitter(p,v3()),exact=routePoint(p);
+                maxInkError=Math.max(maxInkError,actual.distanceTo(exact));
+              }
+              const pos=v3(q.pose.x,q.pose.y,q.pose.z),look=v3(q.pose.lookX,q.pose.lookY,q.pose.lookZ),b=cameraBasis(pos,look);
+              const tan=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+              let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+              for(const corner of corners(exhibitBounds[i])){const v=corner.sub(pos),h=v.dot(b.forward)*tan;const x=v.dot(b.right)/(h*camera.aspect),y=v.dot(b.up)/h;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}
+              maxCarScreenExtent=Math.max(maxCarScreenExtent,Math.abs(minX),Math.abs(maxX),Math.abs(minY),Math.abs(maxY));
+              if(minX< -1||maxX>1||minY< -1||maxY>1)clips++;
+              if(k===0||k===50||k===100)sample.push({car:i,phase,bounds:[minX,minY,maxX,maxY]});
+            }
+          }
+          let worstTurn=0,minStep=Infinity,sharpTurns=0,zeroSteps=0,prior=null;
+          for(let k=1;k<SAMPLE_COUNT;k++){
+            const d=sampleEmitter(k/(SAMPLE_COUNT-1),v3()).sub(sampleEmitter((k-1)/(SAMPLE_COUNT-1),v3()));
+            const length=d.length();minStep=Math.min(minStep,length);if(length<1e-5)zeroSteps++;
+            if(length>1e-5){d.normalize();if(prior){const angle=Math.acos(Math.max(-1,Math.min(1,prior.dot(d))))*180/Math.PI;worstTurn=Math.max(worstTurn,angle);if(angle>20)sharpTurns++;}prior=d;}
+          }
+          return {maxGap,maxCameraGap,maxInkError,minDepth,maxCarScreenExtent,clips,sample,rail:{samples:SAMPLE_COUNT,worstTurn,minStep,sharpTurns,zeroSteps}};
+        },
+        inspectShot(p){const i=Math.min(carsData.length-1,Math.floor(sat(p)*carsData.length)),phase=sat(p*carsData.length-i),pose=poseAt(p);
+          const pos=v3(pose.x,pose.y,pose.z),look=v3(pose.lookX,pose.lookY,pose.lookZ),basis=cameraBasis(pos,look);
+          const write=writeState(phase,effect.glyphs.bounds[i],i===carsData.length-1),title=titlePose(pos,look,compositionAspect),head=sampleEmitter(p,v3());
+          const project=q=>{const v=q.clone().sub(pos),d=v.dot(basis.forward),h=d*Math.tan(THREE.MathUtils.degToRad(camera.fov/2));return [v.dot(basis.right)/(h*camera.aspect),v.dot(basis.up)/h,d];};
+          return {car:i,phase,head:project(head),title:project(title.center),expectedTip:project(title.center.clone().addScaledVector(title.right,write.x*title.width)),write,pose};},
+        seek(p){window.scrollTo(0,scrollForProgress(p)*(document.documentElement.scrollHeight-innerHeight));}};
     }
     let currentTextIndex = -1;
 
@@ -2448,8 +2715,14 @@ function installParticleControls(){
       document.getElementById('car-desc').innerText = d.desc;
       document.getElementById('car-index').innerText = `0${idx+1} / 08`;
       document.getElementById('info-container').classList.add('active');}
+      const phase=progress*carsData.length-idx;
+      const info=document.getElementById('info-container');
+      const opacity=(idx===0?1:smoothstepRange(phase,0,.08))*(idx===carsData.length-1?1:1-smoothstepRange(phase,.735,.85));
+      info.style.opacity=opacity.toFixed(3);
+      info.style.transform='translateY('+(-8*(1-opacity)).toFixed(2)+'px)';
       document.getElementById('page-progress').style.height = `${progress*100}%`;
     }
+    PROFILE.install();
     init();
   </script>
 </body>
